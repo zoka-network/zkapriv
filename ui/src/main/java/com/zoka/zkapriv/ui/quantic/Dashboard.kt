@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticState
 import com.zoka.zkapriv.ui.R
 import com.zoka.zkapriv.ui.avatar.AvatarMosaic
@@ -55,7 +56,7 @@ import java.util.Locale
 
 /** La red de esta compilación: el título del inicio. */
 private const val NETWORK_TITLE = "QUANTIC"
-private const val NETWORK_SUBTITLE = "v3 Testnet"
+private val NETWORK_SUBTITLE get() = if (ZokaStark.MAINNET) "Mainnet" else "v3 Testnet"
 
 @Composable
 fun HomeScreen(vm: WalletViewModel, onWallets: () -> Unit, onSettings: () -> Unit, onSendProgress: () -> Unit) {
@@ -160,7 +161,7 @@ private fun DashboardBalance(state: QuanticState, hidden: Boolean, onToggle: () 
             val fontSize = (maxWidth.value / amountEms(amount) / fontScale).coerceIn(22f, 60f)
             Text(buildAnnotatedString {
                 append(amount)
-                appendInlineContent("zka", "ZKA")
+                appendInlineContent("zka", ZokaStark.TICKER)
             }, Modifier.fillMaxWidth().testTag("home-balance"), color = c.text, fontFamily = DisplayFamily,
                 fontWeight = FontWeight.Light, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
                 fontSize = fontSize.sp, lineHeight = (fontSize * 1.15f).sp, letterSpacing = (-0.5).sp,
@@ -249,7 +250,7 @@ internal fun NetworkPanel(state: QuanticState, accountId: String, onDetails: () 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         NetworkRing(state, accountId)
         Text(when { state.error != null -> "Out of date · retrying"; state.lastSyncMillis == 0L -> "Connecting…";
-            !state.inSync -> "Syncing…"; else -> "Quantic Testnet · Connected" },
+            !state.inSync -> "Syncing…"; ZokaStark.MAINNET -> "Quantic Mainnet · Connected"; else -> "Quantic Testnet · Connected" },
             Modifier.padding(top = 8.dp), color = if (state.error != null) c.warning else c.textMuted,
             textAlign = TextAlign.Center, fontSize = 11.sp, lineHeight = 14.sp)
         Text("Network details", Modifier.padding(top = 6.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDetails)

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoka.zkapriv.core.preferences.ThemeManager
 import com.zoka.zkapriv.core.preferences.ThemeMode
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticState
 import com.zoka.zkapriv.network.quantic.QuanticWallet
 import com.zoka.zkapriv.network.quantic.ViewKeyScope
@@ -313,7 +314,7 @@ class WalletViewModel @Inject constructor(
                 _sendState.value = _sendState.value.copy(running = false,
                     error = when {
                         state.value.pendingTxid != null -> "The network response was interrupted. Your payment may have been accepted; funds stay reserved until confirmation or expiry."
-                        e.message.orEmpty().contains("direccion", ignoreCase = true) -> "Could not resolve the recipient. Check the address or ask for their full address."
+                        e.message.orEmpty().contains("direccion", ignoreCase = true) -> "Could not resolve the recipient. Check the address or ask for their ${ZokaStark.FULL_NAME.lowercase()}."
                         else -> "Could not complete the payment. Check your connection and available balance, then try again."
                     })
             } finally {

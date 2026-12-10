@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.WalletAddress
 import com.zoka.zkapriv.security.vault.QuanticVault
 import com.zoka.zkapriv.ui.components.CopyButton
@@ -145,9 +146,11 @@ internal fun ColumnScope.ReceiveBody(
     onShare: (String) -> Unit,
 ) {
     val current = addresses.firstOrNull { it.index == selected } ?: addresses.first()
-    var which by rememberSaveable { mutableStateOf("Short") }
+    // En la mainnet: «Address» (la ZQ…) y «Full key» (la ZQKEY…).
+    val tabs = listOf(ZokaStark.SHORT_NAME, if (ZokaStark.MAINNET) "Full key" else "Full")
+    var which by rememberSaveable { mutableStateOf(tabs[0]) }
     var askNew by remember { mutableStateOf(false) }
-    val short = which == "Short"
+    val short = which == tabs[0]
     val shown = if (short) current.short else current.full
     val extras = addresses.count { it.index > 0 }
 
@@ -176,7 +179,7 @@ internal fun ColumnScope.ReceiveBody(
         // lo que quien te paga ve en su revisión.
         ZokaIdRow(current.short)
         AddressStatus(current.published, short)
-        Segmented(listOf("Short", "Full"), which, { which = it }, Modifier.fillMaxWidth())
+        Segmented(tabs, which, { which = it }, Modifier.fillMaxWidth())
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CopyButton(shown, Modifier.weight(1f), variant = ZButtonVariant.Primary, size = ZButtonSize.Large)
@@ -264,7 +267,10 @@ private fun AddressStatus(published: Boolean, short: Boolean) {
         }
         when {
             !short -> HintText("Scan it with ZKAPriv or ZSilent: the parts can come in any order.")
-            !published -> HintText("The network is learning this short address. The full one already works.")
+            !published -> HintText(
+                if (ZokaStark.MAINNET) "The network is learning this address. The full key already works."
+                else "The network is learning this short address. The full one already works.",
+            )
         }
     }
 }
