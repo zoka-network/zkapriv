@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.security.vault.QuanticVault
 import com.zoka.zkapriv.ui.components.GlassIconButton
 import com.zoka.zkapriv.ui.components.IconSquare
@@ -508,7 +509,7 @@ internal fun FittedAmount(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                "ZKA",
+                ZokaStark.TICKER,
                 style = Zk.text.mono.copy(fontSize = size * 0.4f, lineHeight = size * 0.5f),
                 color = c.accent,
                 maxLines = 1,

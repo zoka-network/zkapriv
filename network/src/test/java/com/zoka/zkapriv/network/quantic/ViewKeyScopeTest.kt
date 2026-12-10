@@ -35,6 +35,13 @@ class ViewKeyScopeTest {
         }
     }
 
+    @Test fun eachNetworkHasItsOwnViewKeyPrefixes() {
+        assertEquals("zqtestviewin2", ViewKeyScope.INCOMING.prefixOn("testnet"))
+        assertEquals("zqtestview2", ViewKeyScope.FULL.prefixOn("testnet"))
+        assertEquals("zqviewin2", ViewKeyScope.INCOMING.prefixOn("mainnet"))
+        assertEquals("zqview2", ViewKeyScope.FULL.prefixOn("mainnet"))
+    }
+
     @Test fun aWalletChangedWhileWaitingIsNeverExported() = runBlocking {
         var called = false
         assertThrows(IllegalStateException::class.java) {

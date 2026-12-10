@@ -259,7 +259,7 @@ class QuanticWallet @Inject constructor(
             }
             currentCoroutineContext().ensureActive()
             if (vault.torMode) return syncP2p(tor = true)
-            val request = Request.Builder().url("https://api.zokascan.cc/checkpoint")
+            val request = Request.Builder().url("${ZokaStark.API}/checkpoint")
                 .header("Cache-Control", "no-cache").get().build()
             http.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Checkpoint HTTP ${response.code}" }
@@ -286,7 +286,7 @@ class QuanticWallet @Inject constructor(
 
     /** Datos de presentación del pedido que ya hacía la app; no agrega conexiones. */
     private fun networkDisplayStats(): NetworkDisplayStats? = runCatching {
-        val request = Request.Builder().url("https://api.zokascan.cc/status").get().build()
+        val request = Request.Builder().url("${ZokaStark.API}/status").get().build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
             NetworkDisplayStats.from(JSONObject(response.body?.string() ?: return null))
@@ -473,7 +473,7 @@ class QuanticWallet @Inject constructor(
 
     companion object {
         /** La punta debe estar fresca; la web es la alternativa de lectura. */
-        val SCAN_BASES = listOf("https://api.zokascan.cc/scan2", "https://zokascan.cc/scan2")
+        val SCAN_BASES = listOf("${ZokaStark.API}/scan2", "${ZokaStark.EXPLORER}/scan2")
         private const val MAX_ROUNDS = 40
         private const val TAG = "QuanticWallet"
         const val ATOMS_PER_ZKA = 1_000_000L

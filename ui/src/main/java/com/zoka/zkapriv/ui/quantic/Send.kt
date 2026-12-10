@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticWallet.Companion.formatZka
 import com.zoka.zkapriv.network.quantic.QuanticWallet.Companion.parseZka
 import com.zoka.zkapriv.ui.components.CopyableKeyValueRow
@@ -74,7 +75,7 @@ private enum class SendStep { Form, Review, Pin }
 /** El memo viaja cifrado con el pago y tiene este tope. */
 internal const val MAX_MEMO_BYTES = 512
 
-/** Lo que trae un QR o un enlace: `zoka:<dirección>?amount=<ZKA>` o la dirección sola. */
+/** Lo que trae un QR o un enlace: `zoka:<dirección>?amount=<monto>` o la dirección sola. */
 fun parsePaymentText(text: String): Pair<String, String?> {
     val body = text.trim().removePrefix("zoka:")
     val address = body.substringBefore('?')
@@ -159,8 +160,11 @@ fun SendScreen(
     // escribe al principio del memo, y le quita esos bytes a la nota.
     val tag = checked?.takeIf { kind == "integrated" }?.optString("tag")?.takeIf { it.isNotEmpty() }
     val memoLimit = if (tag == null) MAX_MEMO_BYTES else MAX_MEMO_BYTES - "zoka-tag:$tag\n".toByteArray(Charsets.UTF_8).size
-    // El motor da la corta de cualquier dirección (completa, corta o de exchange).
-    val recipientShort = checked?.optString("short")?.takeIf { it.isNotEmpty() }
+    // De qué sale el Zoka ID del destinatario (docs/ZOKA-ID.md del nodo): la
+    // corta en la testnet; en la mainnet la dirección entera con su código, así
+    // un código cambiado cambia el ID. Un motor anterior solo trae la corta.
+    val recipientShort = (checked?.optString("zoka_id_input")?.takeIf { it.isNotEmpty() }
+        ?: checked?.optString("short"))?.takeIf { it.isNotEmpty() }
     val amount = parseZka(amountText)
     LaunchedEffect(amount, state.height, state.spendableAtoms, state.reservedAtoms) {
         quote = null
@@ -195,7 +199,7 @@ fun SendScreen(
     fun authorize() {
         val activity = context as? FragmentActivity
         if (vm.biometricEnabled() && activity != null) {
-            authenticate(activity, "Send ${formatZka(amount ?: 0)} ZKA", "Confirm it is you", onSuccess = ::launchSend)
+            authenticate(activity, "Send ${formatZka(amount ?: 0)} ${ZokaStark.TICKER}", "Confirm it is you", onSuccess = ::launchSend)
         } else {
             step = SendStep.Pin
         }
@@ -227,7 +231,7 @@ fun SendScreen(
                 check = vm::checkPin,
                 waitMillis = vm::pinWaitMillis,
                 onOk = ::launchSend,
-                subtitle = "Send ${displayZka(amount ?: 0)} ZKA",
+                subtitle = "Send ${displayZka(amount ?: 0)} ${ZokaStark.TICKER}",
             )
         }
         else -> SendFormContent(
@@ -299,15 +303,15 @@ internal fun SendFormContent(
                 },
             )
             when {
-                badAddress -> ErrorText("Not a Zoka Quantic testnet address.")
+                badAddress -> ErrorText(if (ZokaStark.MAINNET) "Not a Zoka Quantic Mainnet address." else "Not a Zoka Quantic testnet address.")
                 form.kind == "short" -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Pill("Short", tone = ZkTone.Accent)
+                    Pill(ZokaStark.SHORT_NAME, tone = ZkTone.Accent)
                     HintText("Resolved by the network when you send.")
                 }
-                form.kind == "full" -> Pill("Full address", tone = ZkTone.Accent)
+                form.kind == "full" -> Pill(ZokaStark.FULL_NAME, tone = ZkTone.Accent)
                 form.kind == "integrated" -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -331,12 +335,12 @@ internal fun SendFormContent(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 isError = badAmount,
                 textStyle = Zk.text.monoLarge,
-                trailing = { Text("ZKA", style = Zk.text.mono, color = c.accent, modifier = Modifier.padding(end = 10.dp)) },
+                trailing = { Text(ZokaStark.TICKER, style = Zk.text.mono, color = c.accent, modifier = Modifier.padding(end = 10.dp)) },
             )
             when {
                 form.amountText.isNotBlank() && form.amountAtoms == null -> ErrorText("Up to 6 decimals.")
                 form.quoted && !form.enough -> ErrorText("That amount exceeds what you can send from your available balance.")
-                form.quoted -> HintText("Fee ${formatZka(form.feeAtoms)} ZKA")
+                form.quoted -> HintText("Fee ${formatZka(form.feeAtoms)} ${ZokaStark.TICKER}")
             }
         }
         Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -399,8 +403,8 @@ internal fun SendReviewContent(form: SendFormState, tor: Boolean, onBack: () -> 
             Column {
                 KeyValueRow("To", middleTruncated(form.to.trim(), 14, 10))
                 form.tag?.let { KeyValueRow("Customer code", it) }
-                KeyValueRow("Network fee", formatZka(form.feeAtoms) + " ZKA")
-                KeyValueRow("Total", formatZka(amount + form.feeAtoms) + " ZKA")
+                KeyValueRow("Network fee", formatZka(form.feeAtoms) + " " + ZokaStark.TICKER)
+                KeyValueRow("Total", formatZka(amount + form.feeAtoms) + " " + ZokaStark.TICKER)
                 if (form.memo.isNotBlank()) KeyValueRow("Memo", form.memo)
             }
             form.short?.let {
@@ -467,11 +471,11 @@ internal fun SendDoneContent(
         ProofMatrix(ProofResult.Accepted)
         SectionTitle(
             "Payment accepted",
-            "${displayZka(amountAtoms)} ZKA on its way",
+            "${displayZka(amountAtoms)} ${ZokaStark.TICKER} on its way",
             "The network accepted your payment. It is waiting to be included in a block.",
         )
         Panel(gap = 0.dp) {
-            KeyValueRow("Fee", formatZka(feeAtoms) + " ZKA")
+            KeyValueRow("Fee", formatZka(feeAtoms) + " " + ZokaStark.TICKER)
             KeyValueRow("Proof took", "%.1f s".format(provingMs / 1000.0))
             KeyValueRow("Valid until block", "%,d".format(expiry))
             CopyableKeyValueRow("Transaction id", txid)

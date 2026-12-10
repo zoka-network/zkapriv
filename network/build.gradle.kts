@@ -5,6 +5,26 @@
     id("dagger.hilt.android.plugin")
 }
 
+// Una app por red (D3 de docs/HOJA-MAINNET.md del nodo): `-Pzkapriv.network=mainnet`
+// arma ZKAPriv Mainnet, que pide el API y el explorador de su red
+// (`-Pzkapriv.api=https://…`, `-Pzkapriv.explorer=https://…`): sin ellos no
+// compila, en vez de salir una app de mainnet que lee la testnet. Sin la
+// propiedad sale la de la testnet, igual que siempre.
+val zkaprivNetwork = (findProperty("zkapriv.network") as String?)?.trim()?.ifBlank { null } ?: "testnet"
+if (zkaprivNetwork !in setOf("testnet", "mainnet")) {
+    throw GradleException("zkapriv.network must be testnet or mainnet, not '$zkaprivNetwork'")
+}
+fun networkUrl(property: String, testnet: String): String {
+    if (zkaprivNetwork != "mainnet") return testnet
+    val url = (findProperty(property) as String?)?.trim()?.trimEnd('/').orEmpty()
+    if (!Regex("^https://[A-Za-z0-9.-]+(:\\d+)?(/.*)?$").matches(url)) {
+        throw GradleException("A mainnet build needs -P$property=https://… (got '$url')")
+    }
+    return url
+}
+val zokaApi = networkUrl("zkapriv.api", "https://api.zokascan.cc")
+val zokaExplorer = networkUrl("zkapriv.explorer", "https://zokascan.cc")
+
 android {
     namespace = "com.zoka.zkapriv.network"
     compileSdk = 36
@@ -20,6 +40,10 @@ android {
         buildConfigField("String", "ZOKA_PRIVATE_SEND_MODE", "\"local-self-custody\"")
         buildConfigField("int", "ZOKA_PRIVATE_PROOF_VERSION", "1")
         buildConfigField("String", "ZOKA_PRIVATE_PROOF_PROFILE", "\"private_tx\"")
+        // La red del motor (`Profile::named` del nodo) y sus servidores HTTPS.
+        buildConfigField("String", "ZOKA_NETWORK", "\"$zkaprivNetwork\"")
+        buildConfigField("String", "ZOKA_API", "\"$zokaApi\"")
+        buildConfigField("String", "ZOKA_EXPLORER", "\"$zokaExplorer\"")
     }
 
     buildTypes {

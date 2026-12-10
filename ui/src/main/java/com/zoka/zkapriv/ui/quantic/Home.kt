@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticMovement
 import com.zoka.zkapriv.network.quantic.QuanticState
 import com.zoka.zkapriv.network.quantic.QuanticWallet.Companion.formatZka
@@ -84,7 +85,7 @@ import com.zoka.zkapriv.ui.theme.Zk
 import java.text.DateFormat
 import java.util.Date
 
-const val EXPLORER = "https://zokascan.cc"
+val EXPLORER: String get() = ZokaStark.EXPLORER
 
 /** Un envío en curso o esperando bloque. */
 @Composable
@@ -225,7 +226,7 @@ fun MovementRow(movement: QuanticMovement, onClick: () -> Unit) {
             )
         }
         Text(
-            "$sign${displayZka(movement.amountAtoms)} ZKA",
+            "$sign${displayZka(movement.amountAtoms)} ${ZokaStark.TICKER}",
             style = Zk.text.mono,
             color = c.text,
             maxLines = 1,
@@ -293,7 +294,7 @@ internal fun MovementContent(movement: QuanticMovement?, onBack: () -> Unit, onE
                 }
                 ThinDivider()
                 Column {
-                    if (movement.kind == "sent") KeyValueRow("Fee", formatZka(movement.feeAtoms) + " ZKA")
+                    if (movement.kind == "sent") KeyValueRow("Fee", formatZka(movement.feeAtoms) + " " + ZokaStark.TICKER)
                     KeyValueRow("Block", "%,d".format(movement.height))
                     KeyValueRow("Confirmations", "%,d".format(movement.confirmations))
                     KeyValueRow("Date", shortDate(movement.timestamp))
