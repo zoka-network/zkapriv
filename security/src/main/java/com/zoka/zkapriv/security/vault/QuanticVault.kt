@@ -138,6 +138,7 @@ class QuanticVault @Inject constructor(
             .remove(key(KEY_PUBLISHED, id))
             .remove(key(KEY_PUBLIC_ACCOUNT, id))
             .apply { (1..MAX_EXTRA_ADDRESSES).forEach { remove(extraKey(id, it)) } }
+            .apply { (0..MAX_EXTRA_ADDRESSES).forEach { remove(publishedAtKey(id, it)) } }
             .remove("$KEY_NAME.$id")
             .putString(KEY_WALLETS, rest.joinToString(","))
             .apply { if (activeId() == id) putString(KEY_ACTIVE, rest.first()) }
@@ -165,6 +166,7 @@ class QuanticVault @Inject constructor(
             .putBoolean(KEY_PUBLISHED, false)
             .remove(KEY_PUBLIC_ACCOUNT)
             .apply { (1..MAX_EXTRA_ADDRESSES).forEach { remove(extraKey(MAIN, it)) } }
+            .apply { (0..MAX_EXTRA_ADDRESSES).forEach { remove(publishedAtKey(MAIN, it)) } }
             .putString(KEY_WALLETS, MAIN)
             .putString(KEY_ACTIVE, MAIN)
             .apply()
@@ -262,6 +264,20 @@ class QuanticVault @Inject constructor(
     }
 
     private fun extraKey(id: String, index: Int) = "${key(KEY_PUBLISHED, id)}#$index"
+
+    /**
+     * Cuándo se anotó por última vez la dirección `index` (ms desde 1970): 0
+     * si nunca, o si se anotó antes del 10/12, cuando esto no se guardaba. Una
+     * billetera abierta se vuelve a anotar a la semana.
+     */
+    fun publishedAt(id: String, index: Int): Long = prefs.getLong(publishedAtKey(id, index), 0L)
+
+    fun setPublishedAt(id: String, index: Int, millis: Long) {
+        prefs.edit().putLong(publishedAtKey(id, index), millis).apply()
+    }
+
+    private fun publishedAtKey(id: String, index: Int) =
+        (if (index == 0) key(KEY_PUBLISHED, id) else extraKey(id, index)) + "@at"
 
     /** Borra todas las billeteras v3 de este teléfono: frases, PIN y estado. */
     fun wipe() {
