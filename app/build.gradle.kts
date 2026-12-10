@@ -19,8 +19,10 @@ if (keystorePropertiesFile.exists()) {
 // arma «ZKAPriv», la de la mainnet, con su propio id de paquete, así convive con
 // «ZKAPriv Testnet» en el mismo teléfono. Los nombres los decidió el usuario el
 // 10/12; los ids no cambian (`com.zoka.zkapriv` sigue siendo la de la testnet,
-// así que sus actualizaciones siguen llegando). La firma de la mainnet sale de
-// la ceremonia de claves (etapa 4), no de este archivo.
+// así que sus actualizaciones siguen llegando). La de la mainnet se firma con su
+// propia clave (decisión del usuario del 10/12), nunca con la de la testnet: la
+// guarda y la pasa `scripts/clave-apk-mainnet.ps1`. Sin ella, el armado release
+// de la mainnet falla en vez de salir con otra firma.
 val mainnetBuild = (findProperty("zkapriv.network") as String?)?.trim() == "mainnet"
 
 android {
@@ -55,10 +57,19 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file(keystoreProperties["storeFile"] as String? ?: "keystore/zkapriv-release-key.jks")
-            storePassword = keystoreProperties["storePassword"] as String? ?: ""
-            keyAlias = keystoreProperties["keyAlias"] as String? ?: "zkapriv"
-            keyPassword = keystoreProperties["keyPassword"] as String? ?: ""
+            if (mainnetBuild) {
+                val mainnetPassword = System.getenv("ZKAPRIV_MAINNET_KEYSTORE_PASSWORD")
+                storeFile = System.getenv("ZKAPRIV_MAINNET_KEYSTORE")?.let { file(it) }
+                storeType = "pkcs12"
+                storePassword = mainnetPassword
+                keyAlias = "zkapriv-mainnet"
+                keyPassword = mainnetPassword
+            } else {
+                storeFile = rootProject.file(keystoreProperties["storeFile"] as String? ?: "keystore/zkapriv-release-key.jks")
+                storePassword = keystoreProperties["storePassword"] as String? ?: ""
+                keyAlias = keystoreProperties["keyAlias"] as String? ?: "zkapriv"
+                keyPassword = keystoreProperties["keyPassword"] as String? ?: ""
+            }
         }
     }
 

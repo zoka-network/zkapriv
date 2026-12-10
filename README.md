@@ -63,6 +63,19 @@ To rebuild the engine from the node's crates you need Rust, the Android NDK and
 `cargo-ndk`; see `native/build-android.ps1` (Windows) and
 `native/build-android-linux.sh`.
 
+### The mainnet app
+
+`-Pzkapriv.network=mainnet` builds «ZKAPriv» for the mainnet, a separate app
+(`com.zoka.zkapriv.mainnet`) with its own signing key, never the testnet's.
+Without that key a mainnet release build fails rather than ship another
+signature. `scripts/clave-apk-mainnet.ps1` creates the key once (its password
+is random and kept with Windows DPAPI), backs it up under a password of your
+choice, restores it on another PC, and builds the signed APK:
+
+```powershell
+.\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://<mainnet API> -Explorer https://<mainnet explorer>
+```
+
 ## Security
 
 Recovery words, PIN and keys stay on the device, encrypted at rest. Never share
