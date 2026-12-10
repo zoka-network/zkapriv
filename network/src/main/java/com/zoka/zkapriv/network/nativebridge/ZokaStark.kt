@@ -36,7 +36,7 @@ object ZokaStark {
 
     /**
      * La red de esta build (`Profile::named` del nodo): `testnet`, o `mainnet`
-     * en ZKAPriv Mainnet (`-Pzkapriv.network=mainnet`). Una app por red.
+     * en la de la mainnet (`-Pzkapriv.network=mainnet`). Una app por red.
      */
     val NETWORK: String = com.zoka.zkapriv.network.BuildConfig.ZOKA_NETWORK
 

@@ -6,7 +6,7 @@
 }
 
 // Una app por red (D3 de docs/HOJA-MAINNET.md del nodo): `-Pzkapriv.network=mainnet`
-// arma ZKAPriv Mainnet, que pide el API y el explorador de su red
+// arma «ZKAPriv», la de la mainnet, que pide el API y el explorador de su red
 // (`-Pzkapriv.api=https://…`, `-Pzkapriv.explorer=https://…`): sin ellos no
 // compila, en vez de salir una app de mainnet que lee la testnet. Sin la
 // propiedad sale la de la testnet, igual que siempre.
