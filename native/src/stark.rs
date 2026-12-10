@@ -750,7 +750,9 @@ fn publish(json: &str) -> Result<String, String> {
     let route = request.route()?;
     let published = runtime()?.block_on(async {
         let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
-        let published = stark_mobile::publish(&mut client, &account.address()).await;
+        // Una vez por semana también: si la semilla ya la tiene, alcanza con
+        // preguntar (cuenta como uso); el sello se calcula solo si no la tiene.
+        let published = stark_mobile::keep_published(&mut client, &account.address()).await;
         client.close().await;
         published
     });

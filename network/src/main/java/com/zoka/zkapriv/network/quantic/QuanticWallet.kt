@@ -39,13 +39,15 @@ data class QuanticMovement(
 
 /**
  * Una dirección de la billetera: la principal (`index` 0) o una de las otras
- * (1 a 7). `published` dice si una semilla ya aceptó su forma corta.
+ * (1 a 7). `published` dice si una semilla ya aceptó su forma corta; `due`,
+ * si toca anotarla (otra vez): nunca se anotó, o pasó una semana.
  */
 data class WalletAddress(
     val index: Int,
     val short: String,
     val full: String,
     val published: Boolean,
+    val due: Boolean = !published,
 )
 
 data class QuanticState(
@@ -397,7 +399,9 @@ class QuanticWallet @Inject constructor(
 
     private fun JSONObject.toAddress(walletId: String): WalletAddress {
         val index = getInt("index")
-        return WalletAddress(index, getString("short"), getString("address"), vault.isPublished(walletId, index))
+        val published = vault.isPublished(walletId, index)
+        val due = republishDue(published, vault.publishedAt(walletId, index), System.currentTimeMillis())
+        return WalletAddress(index, getString("short"), getString("address"), published, due)
     }
 
     /**
@@ -409,7 +413,10 @@ class QuanticWallet @Inject constructor(
             // El id al empezar, como en [publishAddress].
             val id = vault.activeId()
             val accepted = ZokaStark.publish(phrase(), route(), vault.stateDir, index)
-            if (accepted) vault.setPublished(id, index, true)
+            if (accepted) {
+                vault.setPublished(id, index, true)
+                vault.setPublishedAt(id, index, System.currentTimeMillis())
+            }
             accepted
         }
     }
@@ -420,7 +427,10 @@ class QuanticWallet @Inject constructor(
             // marca como publicada la que se publicó.
             val id = vault.activeId()
             val accepted = ZokaStark.publish(phrase(), route(), vault.stateDir)
-            if (accepted) vault.setPublished(id, true)
+            if (accepted) {
+                vault.setPublished(id, true)
+                vault.setPublishedAt(id, 0, System.currentTimeMillis())
+            }
             _state.update { it.copy(addressPublished = vault.addressPublished) }
             accepted
         }
@@ -477,6 +487,17 @@ class QuanticWallet @Inject constructor(
         private const val MAX_ROUNDS = 40
         private const val TAG = "QuanticWallet"
         const val ATOMS_PER_ZKA = 1_000_000L
+
+        /**
+         * Cada cuánto una billetera abierta vuelve a anotar sus direcciones
+         * (decisión del 10/12): un directorio lleno borra la anotación que
+         * hace más tiempo nadie usa. Si la semilla la tiene, alcanza con
+         * preguntar; el sello se calcula solo si la había borrado.
+         */
+        const val REPUBLISH_MILLIS = 7L * 24 * 60 * 60 * 1000
+
+        fun republishDue(published: Boolean, publishedAt: Long, now: Long): Boolean =
+            !published || now - publishedAt >= REPUBLISH_MILLIS
 
         fun formatZka(atoms: Long): String {
             val whole = atoms / ATOMS_PER_ZKA
