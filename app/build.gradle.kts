@@ -16,9 +16,11 @@ if (keystorePropertiesFile.exists()) {
 }
 
 // Una app por red (D3 de docs/HOJA-MAINNET.md del nodo): `-Pzkapriv.network=mainnet`
-// arma ZKAPriv Mainnet con su propio id de paquete, así convive con ZKAPriv
-// (testnet) en el mismo teléfono. La firma de la mainnet sale de la ceremonia
-// de claves (etapa 4), no de este archivo.
+// arma «ZKAPriv», la de la mainnet, con su propio id de paquete, así convive con
+// «ZKAPriv Testnet» en el mismo teléfono. Los nombres los decidió el usuario el
+// 10/12; los ids no cambian (`com.zoka.zkapriv` sigue siendo la de la testnet,
+// así que sus actualizaciones siguen llegando). La firma de la mainnet sale de
+// la ceremonia de claves (etapa 4), no de este archivo.
 val mainnetBuild = (findProperty("zkapriv.network") as String?)?.trim() == "mainnet"
 
 android {
@@ -31,7 +33,7 @@ android {
         targetSdk = 36
         versionCode = 24
         versionName = "4.1.1"
-        manifestPlaceholders["appLabel"] = if (mainnetBuild) "ZKAPriv Mainnet" else "ZKAPriv"
+        manifestPlaceholders["appLabel"] = if (mainnetBuild) "ZKAPriv" else "ZKAPriv Testnet"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Los dos ABI ARM del motor nativo, incluido el teléfono de 32 bits.
@@ -70,7 +72,7 @@ android {
         debug {
             isMinifyEnabled = false
             applicationIdSuffix = ".benchmark"
-            manifestPlaceholders["appLabel"] = if (mainnetBuild) "ZKAPriv Mainnet Debug" else "ZKAPriv Testnet"
+            manifestPlaceholders["appLabel"] = if (mainnetBuild) "ZKAPriv Debug" else "ZKAPriv Testnet Debug"
         }
         create("staging") {
             initWith(getByName("release"))
