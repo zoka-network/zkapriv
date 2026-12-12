@@ -42,7 +42,7 @@ use zoka::quantic::{
             ledger::{conventional_fee, ATOMS},
             light::{LightWallet, Movement},
             scan::ScanPage2,
-            wallet::{Account, Address, ShortAddress, MEMO_BYTES},
+            wallet::{normalize_phrase, Account, Address, ShortAddress, MEMO_BYTES},
         },
         Profile,
     },
@@ -173,8 +173,11 @@ impl Request {
 }
 
 /// La frase de ZSilent: 24 palabras en inglés; su entropía es la semilla.
+/// Se limpia como en el nodo y la web (minúsculas, un espacio entre
+/// palabras): el teclado del teléfono pone en mayúscula la primera.
 fn seed_of(phrase: &str) -> Result<Zeroizing<[u8; 32]>, String> {
-    let mnemonic = Mnemonic::parse_in_normalized(Language::English, phrase.trim())
+    let phrase = normalize_phrase(phrase);
+    let mnemonic = Mnemonic::parse_in_normalized(Language::English, &phrase)
         .map_err(|_| "la frase de recuperacion no es valida".to_string())?;
     let entropy = Zeroizing::new(mnemonic.to_entropy());
     let seed: [u8; 32] = entropy
