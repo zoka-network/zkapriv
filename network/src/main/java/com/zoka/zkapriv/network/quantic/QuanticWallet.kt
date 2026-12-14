@@ -253,8 +253,14 @@ class QuanticWallet @Inject constructor(
                 if (rounds++ >= MAX_ROUNDS) break
                 currentCoroutineContext().ensureActive()
                 if (vault.torMode) return syncP2p(tor = true)
-                val page = fetchPage(reply.getInt("next"))
-                reply = ZokaStark.addPages(phrase, vault.stateDir, listOf(page), vault.birth())
+                // Lejos de la punta, varias páginas por llamada: cada llamada abre
+                // y guarda el estado (~1 s en el teléfono de 32 bits). Restaurar
+                // desde el bloque 1 bajó así de 174 s a 71 s de trabajo (14/12).
+                val next = reply.getInt("next")
+                val ahead = (reply.optInt("tip", 0) - next) / PAGE_BLOCKS + 1
+                val pages = (0 until ahead.coerceIn(1, PAGES_PER_CALL))
+                    .map { fetchPage(next + it * PAGE_BLOCKS) }
+                reply = ZokaStark.addPages(phrase, vault.stateDir, pages, vault.birth())
                 _state.update { it.from(reply).copy(loaded = true) }
             }
             currentCoroutineContext().ensureActive()
@@ -298,7 +304,7 @@ class QuanticWallet @Inject constructor(
         var last: Exception? = null
         for (base in SCAN_BASES) {
             try {
-                val request = Request.Builder().url("$base?from=$from&count=100")
+                val request = Request.Builder().url("$base?from=$from&count=$PAGE_BLOCKS")
                     .header("Cache-Control", "no-cache").get().build()
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} from $base")
@@ -475,6 +481,10 @@ class QuanticWallet @Inject constructor(
         /** La punta debe estar fresca; la web es la alternativa de lectura. */
         val SCAN_BASES = listOf("https://api.zokascan.cc/scan2", "https://zokascan.cc/scan2")
         private const val MAX_ROUNDS = 40
+        /** Bloques por página de `/scan2`. */
+        private const val PAGE_BLOCKS = 100
+        /** Páginas por llamada al motor, lejos de la punta. */
+        private const val PAGES_PER_CALL = 10
         private const val TAG = "QuanticWallet"
         const val ATOMS_PER_ZKA = 1_000_000L
 
