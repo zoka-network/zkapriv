@@ -27,13 +27,15 @@ import com.zoka.zkapriv.ui.theme.ZkTheme
 /** Solo accesible desde la actividad debug. Datos ficticios, sin abrir el almacén. */
 @Composable
 fun WalletDesignPreview(dark: Boolean, scenario: String) {
-    // `sheet-receive`, `sheet-receive-full` y `sheet-network` abren la hoja sobre el inicio.
+    // `sheet-receive`, `sheet-receive-full` y `sheet-network` abren la hoja sobre el inicio;
+    // `sheet-network-syncing`, con la billetera a mitad de la primera lectura.
     var selected by remember { mutableStateOf(when {
         scenario == "working" -> "proof"
+        scenario == "sheet-network-syncing" -> "home-syncing"
         scenario.startsWith("sheet-") -> "home"
         else -> scenario
     }) }
-    var sheet by remember { mutableStateOf(scenario.removePrefix("sheet-").removeSuffix("-full").takeIf { scenario.startsWith("sheet-") }) }
+    var sheet by remember { mutableStateOf(scenario.removePrefix("sheet-").removeSuffix("-full").removeSuffix("-syncing").takeIf { scenario.startsWith("sheet-") }) }
     var tor by remember { mutableStateOf(false) }
     var theme by remember { mutableStateOf(if (dark) ThemeMode.DARK else ThemeMode.LIGHT) }
     var animations by remember { mutableStateOf(true) }
@@ -65,6 +67,9 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
     ) }
     val activeEntry = previewWallets.first { it.id == activeWallet }
     val home = remember { sampleHomeState() }
+    // A mitad de la primera lectura: el 47 % de la cadena, sin ninguna lectura completa todavía.
+    val reading = remember { home.copy(height = 11_500, tip = 24_450, inSync = false, syncing = true,
+        lastSyncMillis = 0L, spendableAtoms = 420_000_000) }
     val words = remember { List(23) { "abandon" } + "art" }
     val startedAt = remember { System.currentTimeMillis() - 12_000 }
     val back = { selected = "home" }
@@ -76,9 +81,14 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
             CompositionLocalProvider(LocalWalletTabs provides tabs) {
                 Box(Modifier.weight(1f)) {
                     when (selected) {
-                        "home", "home-loading", "home-tor", "home-large" -> HomeContent(
+                        "home", "home-loading", "home-tor", "home-large", "home-syncing", "home-connecting",
+                        "home-outdated", "home-syncing-detail" -> HomeContent(
                             when (selected) {
                                 "home-loading" -> QuanticState()
+                                "home-syncing" -> reading
+                                "home-syncing-detail" -> reading.copy(immatureAtoms = 12_000_000)
+                                "home-connecting" -> QuanticState(loaded = true, syncing = true)
+                                "home-outdated" -> reading.copy(syncing = false, error = "Could not refresh your balance.")
                                 "home-tor" -> home.copy(torEnabled = true)
                                 "home-large" -> home.copy(spendableAtoms = 5_000_000_009_200)
                                 else -> home
@@ -120,7 +130,9 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
                             EditWalletDialog(QuanticVault.WalletEntry("sample", "Savings"), true,
                                 onRename = { Result.success(Unit) }, onRemove = { it(Result.success(Unit)) }, onDismiss = back)
                         }
-                        "network" -> NetworkContent(sample.copy(torEnabled = tor), tor, onBack = back) { tor = it }
+                        "network", "network-syncing" -> NetworkContent(
+                            (if (selected == "network-syncing") reading else sample).copy(torEnabled = tor), tor, onBack = back,
+                        ) { tor = it }
                         "history" -> HistoryContent(sample.history, onMovement = { selected = "movement" })
                         "movement" -> MovementContent(sample.history[1], back, {})
                         "receive", "receive-eight" -> ReceiveContent(
@@ -155,7 +167,7 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
                 ReceiveBody(addresses, addressIndex, false, null, { addressIndex = it }, onAdd = {}, onShare = {})
             }
             "network" -> WindowSheet("Network", { sheet = null }, startFull = scenario.endsWith("-full")) {
-                NetworkPanel(home, activeEntry.publicAccountId) { sheet = null; selected = "network" }
+                NetworkPanel(if (scenario.endsWith("-syncing")) reading else home, activeEntry.publicAccountId) { sheet = null; selected = "network" }
             }
         }
         }
