@@ -1,5 +1,7 @@
 package com.zoka.zkapriv.ui.quantic
 
+import android.app.Activity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,11 +83,20 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
     }
 
     // Al bloquearse, a la pantalla de bloqueo; la cadena se deja de leer.
+    // Un pago a medio armar, confirmando o en camino no se pierde: Send queda
+    // debajo del bloqueo y al abrir se vuelve a él con lo escrito (16/12/2026:
+    // el bloqueo de los 5 minutos borraba el envío que esperaba la huella).
+    // Desde cualquier otra pantalla, como siempre: al abrir, Wallet.
     LaunchedEffect(locked) {
         if (locked) {
             vm.stopSync()
-            if (vm.hasWallet() && nav.currentDestination?.route != "lock") {
-                nav.navigate("lock") { popUpTo(0) }
+            val current = nav.currentDestination?.route
+            if (vm.hasWallet() && current != "lock") {
+                if (current == "send") {
+                    nav.navigate("lock") { launchSingleTop = true }
+                } else {
+                    nav.navigate("lock") { popUpTo(0) }
+                }
             }
         } else if (vm.hasWallet()) {
             vm.startSync()
@@ -163,11 +175,19 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
 
                 // ── Bloqueo ──────────────────────────────────────────────────────────
                 composable("lock") {
+                    // Atrás nunca saca el bloqueo: con Send debajo, volver lo
+                    // mostraría sin PIN. La app se va al fondo, como al salir.
+                    val activity = LocalContext.current as? Activity
+                    BackHandler { activity?.moveTaskToBack(true) }
                     LockScreen(
                         vm,
                         onUnlocked = {
                             onUnlocked()
-                            nav.navigate("home") { popUpTo(0) }
+                            if (nav.previousBackStackEntry?.destination?.route == "send") {
+                                nav.popBackStack()
+                            } else {
+                                nav.navigate("home") { popUpTo(0) }
+                            }
                         },
                         onForgot = { nav.navigate("reset") { launchSingleTop = true } },
                     )

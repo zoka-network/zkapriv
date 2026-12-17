@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,7 +70,7 @@ import com.zoka.zkapriv.ui.theme.Zk
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private enum class SendStep { Form, Review, Pin }
+private enum class SendStep { Form, Review }
 
 /** El memo viaja cifrado con el pago y tiene este tope. */
 internal const val MAX_MEMO_BYTES = 512
@@ -124,9 +125,12 @@ fun SendScreen(
 ) {
     val state by vm.state.collectAsState()
     val sending by vm.sendState.collectAsState()
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var step by rememberSaveable { mutableStateOf(SendStep.Form) }
+    // La confirmación no se guarda: si la app se bloquea con el pago a medio
+    // confirmar, al abrirla vuelve a la revisión con todo lo escrito, y el
+    // pago se confirma de nuevo (16/12/2026: el bloqueo lo borraba entero).
+    var confirming by remember { mutableStateOf(false) }
     var to by rememberSaveable { mutableStateOf("") }
     var amountText by rememberSaveable { mutableStateOf("") }
     var memo by rememberSaveable { mutableStateOf("") }
@@ -138,8 +142,8 @@ fun SendScreen(
         onDispose { view.keepScreenOn = previous }
     }
     val idle = !sending.running && sending.result == null && sending.error == null
-    BackHandler(idle && step != SendStep.Form) {
-        step = if (step == SendStep.Pin) SendStep.Review else SendStep.Form
+    BackHandler(idle && (step != SendStep.Form || confirming)) {
+        if (confirming) confirming = false else step = SendStep.Form
     }
 
     LaunchedEffect(scanned) {
@@ -187,18 +191,14 @@ fun SendScreen(
     )
 
     fun launchSend() {
-        if (amount == null || !form.enough || form.pending) return
-        vm.startSend(to.trim(), amount, memo)
-        step = SendStep.Form
-    }
-
-    fun authorize() {
-        val activity = context as? FragmentActivity
-        if (vm.biometricEnabled() && activity != null) {
-            authenticate(activity, "Send ${formatZka(amount ?: 0)} ZKA", "Confirm it is you", onSuccess = ::launchSend)
-        } else {
-            step = SendStep.Pin
+        if (amount == null || !form.enough || form.pending) {
+            // Vuelve a la revisión, que dice qué falta, en vez de no hacer nada.
+            confirming = false
+            return
         }
+        vm.startSend(to.trim(), amount, memo)
+        confirming = false
+        step = SendStep.Form
     }
 
     val result = sending.result
@@ -220,16 +220,13 @@ fun SendScreen(
             vm.clearSendResult()
             step = SendStep.Form
         }
-        step == SendStep.Review -> SendReviewContent(form, vm.torMode(), onBack = { step = SendStep.Form }, onSend = ::authorize)
-        step == SendStep.Pin -> ZkScreen(title = "Confirm", onBack = { step = SendStep.Review }, scroll = false) {
-            PinPrompt(
-                title = "Confirm with your PIN",
-                check = vm::checkPin,
-                waitMillis = vm::pinWaitMillis,
-                onOk = ::launchSend,
-                subtitle = "Send ${displayZka(amount ?: 0)} ZKA",
-            )
-        }
+        step == SendStep.Review && confirming -> SendConfirmScreen(
+            vm,
+            amountAtoms = amount ?: 0,
+            onOk = ::launchSend,
+            onBack = { confirming = false },
+        )
+        step == SendStep.Review -> SendReviewContent(form, vm.torMode(), onBack = { step = SendStep.Form }, onSend = { confirming = true })
         else -> SendFormContent(
             form,
             onTo = { to = it.trim() },
@@ -240,6 +237,42 @@ fun SendScreen(
             onMax = { amountText = formatZka(state.maxSendableAtoms).replace(",", "") },
             onReview = { step = SendStep.Review },
             onBack = onBack,
+        )
+    }
+}
+
+/**
+ * Confirmar el pago: el teclado del PIN siempre a la vista y, si la huella está
+ * prendida, el cartel del sistema encima, como en el bloqueo. «Use PIN» o
+ * cancelar el cartel dejan el teclado; el botón de la huella lo vuelve a abrir.
+ * Antes la huella reemplazaba al PIN y «Use PIN» no llevaba a ningún lado.
+ */
+@Composable
+private fun SendConfirmScreen(vm: WalletViewModel, amountAtoms: Long, onOk: () -> Unit, onBack: () -> Unit) {
+    val activity = LocalContext.current as? FragmentActivity
+    val biometric = remember { activity != null && vm.biometricEnabled() }
+    val ok by rememberUpdatedState(onOk)
+    // Una huella que llega cuando esta pantalla ya no está (la app se bloqueó
+    // y el cartel quedó abierto) no manda nada.
+    val shown = remember { booleanArrayOf(true) }
+    DisposableEffect(Unit) { onDispose { shown[0] = false } }
+    fun askBiometric() {
+        authenticate(
+            activity ?: return,
+            "Send ${formatZka(amountAtoms)} ZKA",
+            "Confirm it is you",
+            onSuccess = { if (shown[0]) ok() },
+        )
+    }
+    LaunchedEffect(Unit) { if (biometric && vm.pinWaitMillis() == 0L) askBiometric() }
+    ZkScreen(title = "Confirm", onBack = onBack, scroll = false) {
+        PinPrompt(
+            title = "Confirm with your PIN",
+            check = vm::checkPin,
+            waitMillis = vm::pinWaitMillis,
+            onOk = { ok() },
+            subtitle = "Send ${displayZka(amountAtoms)} ZKA",
+            onBiometric = if (biometric) ({ askBiometric() }) else null,
         )
     }
 }
