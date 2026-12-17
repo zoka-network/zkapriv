@@ -92,6 +92,7 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
             vm.stopSync()
             val current = nav.currentDestination?.route
             if (vm.hasWallet() && current != "lock") {
+                cancelOpenBiometricPrompt()
                 if (current == "send") {
                     nav.navigate("lock") { launchSingleTop = true }
                 } else {
