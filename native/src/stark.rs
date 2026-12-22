@@ -35,6 +35,7 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
+use zoka::checkpoint_authority::{self, SignedCheckpoint, AUTHORITY_GENESIS_ENV};
 use zoka::quantic::{
     stark::{
         protocol::{
@@ -47,6 +48,7 @@ use zoka::quantic::{
         Profile,
     },
     stark_mobile::{self, PhonePeers, Route},
+    stark_net::Client,
 };
 
 use super::{configure_mobile_prover_runtime, responder_json};
@@ -495,6 +497,54 @@ fn add_pages(json: &str) -> Result<String, String> {
     Ok(status_with_peers(&wallet, &request)?.to_string())
 }
 
+// ── Checkpoints ──────────────────────────────────────────────────────────────
+
+/// El bloque 1 que firman los checkpoints de `profile`. Solo la mainnet firma
+/// el suyo (`checkpoint_authority::signs_genesis`): el que el nodo trae
+/// compilado desde el génesis y, antes, en un ensayo, el hash del bloque 1 del
+/// ensayo en `ZOKA_CHECKPOINT_GENESIS`. Una app de ensayo la pone con
+/// `android.system.Os.setenv` antes de la primera llamada al motor; con el
+/// génesis compilado se ignora. La testnet no firma ninguno: `None`.
+fn checkpoint_genesis(profile: Profile) -> Option<String> {
+    if !checkpoint_authority::signs_genesis(profile.chain_id) {
+        return None;
+    }
+    if let Some(genesis) = checkpoint_authority::compiled_genesis(profile.chain_id) {
+        return Some(genesis.to_string());
+    }
+    std::env::var(AUTHORITY_GENESIS_ENV)
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+}
+
+/// Un checkpoint de `profile` con la firma verificada: su altura y su hash.
+/// En la testnet, lo de siempre (`stark_mobile::verify_checkpoint`). En la
+/// mainnet, atado a su génesis (`stark_mobile::verify_checkpoint_on`): uno
+/// firmado sobre otro bloque 1, como el de un ensayo, no vale; sin génesis
+/// conocido no vale ninguno.
+fn verify_checkpoint(checkpoint: &SignedCheckpoint, profile: Profile) -> Result<(u32, String), String> {
+    if !checkpoint_authority::signs_genesis(profile.chain_id) {
+        return stark_mobile::verify_checkpoint(checkpoint, profile);
+    }
+    let genesis = checkpoint_genesis(profile).ok_or_else(|| {
+        format!(
+            "the mainnet's checkpoints sign its block 1, which this build does not know yet \
+             (a rehearsal gives it in {AUTHORITY_GENESIS_ENV})"
+        )
+    })?;
+    stark_mobile::verify_checkpoint_on(checkpoint, profile, Some(&genesis))
+}
+
+/// El último checkpoint que tiene el par, verificado con [`verify_checkpoint`].
+/// Lo mismo que `stark_mobile::checkpoint`, con el génesis en la mainnet.
+async fn latest_checkpoint(client: &mut Client, profile: Profile) -> Result<Option<(u32, String)>, String> {
+    match client.checkpoint().await? {
+        Some(checkpoint) => verify_checkpoint(&checkpoint, profile).map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Páginas pedidas por P2P (directo o por Tor) a un par aprendido o a una
 /// semilla, hasta [`PAGES_PER_CALL`]. De paso, el nodo comparte los pares
 /// que conoce. La respuesta suma `peers`: cuántos conoce la app.
@@ -522,7 +572,7 @@ fn sync(json: &str) -> Result<String, String> {
             }
         }
         // La cadena leída contra el último checkpoint del equipo.
-        let confirmed = match stark_mobile::checkpoint(&mut client, profile).await {
+        let confirmed = match latest_checkpoint(&mut client, profile).await {
             Ok(Some((height, hash))) => wallet.confirm_checkpoint(height, &hash).map(|_| ()).map_err(err),
             Ok(None) => Ok(()),
             Err(reason) => Err(format!("checkpoint: {reason}")),
@@ -544,10 +594,10 @@ fn sync(json: &str) -> Result<String, String> {
 fn confirm_checkpoint(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
-    let checkpoint: zoka::checkpoint_authority::SignedCheckpoint =
+    let checkpoint: SignedCheckpoint =
         serde_json::from_value(request.checkpoint.clone().ok_or("falta checkpoint")?)
             .map_err(|e| format!("checkpoint invalido: {e}"))?;
-    let (height, hash) = stark_mobile::verify_checkpoint(&checkpoint, profile)?;
+    let (height, hash) = verify_checkpoint(&checkpoint, profile)?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
@@ -908,6 +958,207 @@ mod tests {
             add_address(&request).unwrap();
         }
         assert!(add_address(&request).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// A checkpoint of the live testnet (v3), as `/checkpoint` of
+    /// api.zokascan.cc gave it on 22/12/2026: signed by two of the three
+    /// authority keys (signers 1 and 2, the seeds on node 5.5.0).
+    const TESTNET_CHECKPOINT: &str = include_str!("testdata/checkpoint-testnet-v3-29505.json");
+
+    /// The checkpoint tests set the authority and genesis variables, which
+    /// every verification reads: one of them at a time.
+    fn checkpoint_env() -> std::sync::MutexGuard<'static, ()> {
+        static ENV: Mutex<()> = Mutex::new(());
+        ENV.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Sets environment variables for one test and takes them away at the
+    /// end, even if it fails.
+    struct EnvVars(Vec<&'static str>);
+    impl EnvVars {
+        fn set(&mut self, name: &'static str, value: &str) {
+            std::env::set_var(name, value);
+            if !self.0.contains(&name) {
+                self.0.push(name);
+            }
+        }
+        fn unset(&mut self, name: &'static str) {
+            std::env::remove_var(name);
+        }
+    }
+    impl Drop for EnvVars {
+        fn drop(&mut self) {
+            for name in &self.0 {
+                std::env::remove_var(name);
+            }
+        }
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zkapriv-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The testnet signs no genesis and verifies what it always did: the real
+    /// checkpoint holds through the engine, the bridge and the node's own
+    /// function alike, with or without a rehearsal's genesis in the
+    /// environment. Changed in any way, it does not.
+    #[test]
+    fn a_real_testnet_checkpoint_still_verifies_as_before() {
+        let _env = checkpoint_env();
+        let mut vars = EnvVars(Vec::new());
+        let real: SignedCheckpoint = serde_json::from_str(TESTNET_CHECKPOINT).unwrap();
+        assert_eq!((real.version, real.chain_id.as_str()), (3, Profile::TESTNET.chain_id));
+        let expected = (29505, real.block_hash.clone());
+        assert_eq!(stark_mobile::verify_checkpoint(&real, Profile::TESTNET).unwrap(), expected);
+        assert_eq!(verify_checkpoint(&real, Profile::TESTNET).unwrap(), expected);
+        assert_eq!(checkpoint_genesis(Profile::TESTNET), None);
+
+        // A rehearsal's genesis in the environment changes nothing on the testnet.
+        vars.set(AUTHORITY_GENESIS_ENV, &"ab".repeat(32));
+        assert_eq!(checkpoint_genesis(Profile::TESTNET), None);
+        assert_eq!(verify_checkpoint(&real, Profile::TESTNET).unwrap(), expected);
+        vars.unset(AUTHORITY_GENESIS_ENV);
+
+        // Another block, one signature short or relabeled for the mainnet: refused.
+        let mut other = real.clone();
+        other.block_hash = "0".repeat(64);
+        assert!(verify_checkpoint(&other, Profile::TESTNET).is_err());
+        let mut partial = real.clone();
+        partial.cosignatures.truncate(1);
+        assert!(verify_checkpoint(&partial, Profile::TESTNET).is_err());
+        let mut mainnet = real.clone();
+        mainnet.chain_id = Profile::MAINNET.chain_id.into();
+        assert!(verify_checkpoint(&mainnet, Profile::MAINNET).is_err());
+        assert!(verify_checkpoint(&real, Profile::MAINNET).is_err(), "another chain");
+
+        // Through the bridge, as the app sends what /checkpoint gave: the
+        // signature holds; a wallet that has read nothing yet cannot tell.
+        let dir = temp_dir("checkpoint-testnet");
+        let request = |checkpoint: &SignedCheckpoint| {
+            json!({
+                "phrase": PHRASE,
+                "network": "testnet",
+                "state_dir": dir.to_str().unwrap(),
+                "checkpoint": checkpoint,
+            })
+            .to_string()
+        };
+        let status: Value = serde_json::from_str(&confirm_checkpoint(&request(&real)).unwrap()).unwrap();
+        assert_eq!(status["verified"], 0);
+        assert!(confirm_checkpoint(&request(&other)).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// On the mainnet a checkpoint signs its block 1. One signed over the
+    /// genesis A holds over A only: not over B, not without a genesis, and
+    /// the same keys signing without one (as the testnet does) count for
+    /// nothing. Before the genesis is fixed, a rehearsal gives its keys and
+    /// its block 1 in the environment, as here.
+    #[test]
+    fn a_mainnet_checkpoint_holds_only_over_its_genesis() {
+        if Profile::MAINNET.genesis.is_some() {
+            // With the genesis in the binary the variables are ignored: the
+            // compiled authority and block 1 are the only ones.
+            return;
+        }
+        let _env = checkpoint_env();
+        let mut vars = EnvVars(Vec::new());
+        let dir = temp_dir("checkpoint-mainnet");
+        let chain = Profile::MAINNET.chain_id;
+
+        // A rehearsal authority: two of three throwaway hybrid keys.
+        let mut keys = Vec::new();
+        let mut listed = Vec::new();
+        for index in 0..3 {
+            let ed25519_path = dir.join(format!("authority-{index}.ed25519"));
+            let mldsa_path = dir.join(format!("authority-{index}.mldsa"));
+            let ed25519 = checkpoint_authority::generate_signing_key(&ed25519_path).unwrap();
+            let mldsa65 = zoka::hybrid_signature::generate_mldsa_seed(&mldsa_path).unwrap();
+            keys.push(
+                zoka::hybrid_signature::HybridSigningKey::from_parts(
+                    checkpoint_authority::load_signing_key(&ed25519_path).unwrap(),
+                    zoka::hybrid_signature::load_mldsa_seed(&mldsa_path).unwrap().as_slice(),
+                )
+                .unwrap(),
+            );
+            listed.push(json!({"label": format!("rehearsal-{index}"), "ed25519": ed25519, "mldsa65": mldsa65}));
+        }
+        let file = dir.join("authority.json");
+        fs::write(
+            &file,
+            json!({
+                "schema": "zoka-quantic-checkpoint-authority-v1",
+                "chain_id": chain,
+                "threshold": 2,
+                "keys": listed,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        vars.set(checkpoint_authority::AUTHORITY_FILE_ENV, file.to_str().unwrap());
+
+        let genesis_a = "a1".repeat(32);
+        let genesis_b = "b2".repeat(32);
+        let block = "c3".repeat(32);
+        let sign = |genesis: Option<&str>, signers: &[u8]| {
+            let mut checkpoint: Option<SignedCheckpoint> = None;
+            for &signer in signers {
+                let one = SignedCheckpoint::cosign_on_genesis(&keys[signer as usize], signer, chain, genesis, 40, &block);
+                match checkpoint.as_mut() {
+                    Some(held) => assert!(held.merge(&one)),
+                    None => checkpoint = Some(one),
+                }
+            }
+            checkpoint.unwrap()
+        };
+        let over_a = sign(Some(&genesis_a), &[0, 2]);
+
+        // No genesis known: refused, and the error says how a rehearsal gives it.
+        vars.unset(AUTHORITY_GENESIS_ENV);
+        assert_eq!(checkpoint_genesis(Profile::MAINNET), None);
+        let refused = verify_checkpoint(&over_a, Profile::MAINNET).unwrap_err();
+        assert!(refused.contains(AUTHORITY_GENESIS_ENV), "{refused}");
+
+        // Over its own genesis it holds (the variable is read as the node
+        // reads it: case and spaces aside).
+        vars.set(AUTHORITY_GENESIS_ENV, &format!(" {} ", genesis_a.to_ascii_uppercase()));
+        assert_eq!(checkpoint_genesis(Profile::MAINNET), Some(genesis_a.clone()));
+        assert_eq!(verify_checkpoint(&over_a, Profile::MAINNET).unwrap(), (40, block.clone()));
+        // The node's own function says the same with the genesis given.
+        assert!(stark_mobile::verify_checkpoint_on(&over_a, Profile::MAINNET, Some(&genesis_a)).is_ok());
+        assert!(stark_mobile::verify_checkpoint_on(&over_a, Profile::MAINNET, Some(&genesis_b)).is_err());
+        // Signed without a genesis, as on the testnet, or by one key alone: refused.
+        assert!(verify_checkpoint(&sign(None, &[0, 2]), Profile::MAINNET).is_err());
+        assert!(verify_checkpoint(&sign(Some(&genesis_a), &[1]), Profile::MAINNET).is_err());
+        // The testnet profile never takes a mainnet checkpoint.
+        assert!(verify_checkpoint(&over_a, Profile::TESTNET).is_err());
+
+        // Over another genesis (another rehearsal, or the real mainnet): refused.
+        vars.set(AUTHORITY_GENESIS_ENV, &genesis_b);
+        assert!(verify_checkpoint(&over_a, Profile::MAINNET).is_err());
+        assert!(verify_checkpoint(&sign(Some(&genesis_b), &[0, 1]), Profile::MAINNET).is_ok());
+
+        // Through the bridge, as a mainnet build sends it.
+        let state = temp_dir("checkpoint-mainnet-state");
+        let request = |checkpoint: &SignedCheckpoint| {
+            json!({
+                "phrase": PHRASE,
+                "network": "mainnet",
+                "state_dir": state.to_str().unwrap(),
+                "checkpoint": checkpoint,
+            })
+            .to_string()
+        };
+        assert!(confirm_checkpoint(&request(&over_a)).is_err(), "signed over A, verified over B");
+        vars.set(AUTHORITY_GENESIS_ENV, &genesis_a);
+        let status: Value = serde_json::from_str(&confirm_checkpoint(&request(&over_a)).unwrap()).unwrap();
+        assert_eq!(status["verified"], 0);
+        drop(vars);
+        let _ = fs::remove_dir_all(state);
         let _ = fs::remove_dir_all(dir);
     }
 }
