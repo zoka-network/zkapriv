@@ -647,6 +647,23 @@ internal fun BiometricOfferContent(error: String?, onUse: () -> Unit, onSkip: ()
     }
 }
 
+/**
+ * El cartel de la huella abierto ahora, para cerrarlo al bloquear. Referencia
+ * fuerte: nadie más guarda el objeto y una débil se perdía antes del bloqueo.
+ * Se suelta cuando el cartel termina (huella, error o cancelación).
+ */
+private var openPrompt: BiometricPrompt? = null
+
+/**
+ * Cierra el cartel de la huella que haya quedado abierto. Al bloquearse la app
+ * con el de un envío a la vista, ese cartel seguía diciendo «Send …» pero la
+ * huella desbloqueaba la app (16/12/2026); así aparece el del bloqueo.
+ */
+fun cancelOpenBiometricPrompt() {
+    openPrompt?.cancelAuthentication()
+    openPrompt = null
+}
+
 /** BiometricPrompt con biometría fuerte; cancelar no es un error para mostrar. */
 fun authenticate(
     activity: FragmentActivity,
@@ -655,12 +672,20 @@ fun authenticate(
     onSuccess: () -> Unit,
     onError: (String) -> Unit = {},
 ) {
+    var self: BiometricPrompt? = null
+    fun finished() {
+        if (openPrompt === self) openPrompt = null
+    }
     val prompt = BiometricPrompt(
         activity,
         ContextCompat.getMainExecutor(activity),
         object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onSuccess()
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                finished()
+                onSuccess()
+            }
             override fun onAuthenticationError(code: Int, message: CharSequence) {
+                finished()
                 if (code != BiometricPrompt.ERROR_USER_CANCELED &&
                     code != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
                     code != BiometricPrompt.ERROR_CANCELED
@@ -668,6 +693,8 @@ fun authenticate(
             }
         },
     )
+    self = prompt
+    openPrompt = prompt
     prompt.authenticate(
         BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)

@@ -102,7 +102,12 @@ internal fun HomeContent(state: QuanticState, sending: Boolean, walletName: Stri
         AccountChip(walletName, accountId, onWallets, Modifier.padding(horizontal = 16.dp).padding(top = 12.dp))
         Spacer(Modifier.weight(1f))
         DashboardBalance(state, hidden) { hidden = !hidden }
-        Spacer(Modifier.height(28.dp))
+        // El mismo aire que antes: la línea de la lectura aparece adentro, sin mover nada. Sube
+        // hasta la mitad entre los números y la credencial, salvo que abajo del saldo ya haya
+        // montos en camino.
+        Box(Modifier.fillMaxWidth().height(28.dp), contentAlignment = Alignment.TopCenter) {
+            HomeSyncLine(state, Modifier.offset(y = if (balanceDetail(state, hidden) == null) (-8).dp else 0.dp))
+        }
         AccountCredential(walletName, accountId, addressCount, birth, Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.weight(1.15f))
         if (sending || state.pendingTxid != null) {
@@ -167,15 +172,20 @@ private fun DashboardBalance(state: QuanticState, hidden: Boolean, onToggle: () 
                 fontSize = fontSize.sp, lineHeight = (fontSize * 1.15f).sp, letterSpacing = (-0.5).sp,
                 inlineContent = mapOf("zka" to zkaLogo(0.4.em, c.textSoft)))
         }
-        if (!hidden && state.loaded && (state.immatureAtoms > 0 || state.reservedAtoms > 0)) {
-            Text(listOfNotNull(
-                state.immatureAtoms.takeIf { it > 0 }?.let { "${displayZka(it)} maturing" },
-                state.reservedAtoms.takeIf { it > 0 }?.let { "${displayZka(it)} pending" },
-            ).joinToString(" · "), color = c.textMuted, fontSize = 10.sp, lineHeight = 13.sp, textAlign = TextAlign.Center,
+        balanceDetail(state, hidden)?.let { detail ->
+            Text(detail, color = c.textMuted, fontSize = 10.sp, lineHeight = 13.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp))
         }
     }
 }
+
+/** Lo que madura o espera confirmación, en una línea bajo el saldo; null si no hay nada. */
+private fun balanceDetail(state: QuanticState, hidden: Boolean): String? =
+    if (hidden || !state.loaded || (state.immatureAtoms <= 0 && state.reservedAtoms <= 0)) null
+    else listOfNotNull(
+        state.immatureAtoms.takeIf { it > 0 }?.let { "${displayZka(it)} maturing" },
+        state.reservedAtoms.takeIf { it > 0 }?.let { "${displayZka(it)} pending" },
+    ).joinToString(" · ")
 
 /** La credencial es negra en los dos temas, como los botones. */
 private val CardInk = listOf(Color(0xFF18181B), Color(0xFF050506))
@@ -249,9 +259,11 @@ internal fun NetworkPanel(state: QuanticState, accountId: String, onDetails: () 
     val c = Zk.colors
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         NetworkRing(state, accountId)
-        Text(when { state.error != null -> "Out of date · retrying"; state.lastSyncMillis == 0L -> "Connecting…";
-            !state.inSync -> "Syncing…"; ZokaStark.MAINNET -> "Quantic Mainnet · Connected"; else -> "Quantic Testnet · Connected" },
-            Modifier.padding(top = 8.dp), color = if (state.error != null) c.warning else c.textMuted,
+        val phase = syncPhase(state)
+        Text(when (phase) { SyncPhase.OutOfDate -> "Out of date · retrying"; SyncPhase.Connecting -> "Connecting…"
+            SyncPhase.Syncing -> "Syncing…"
+            SyncPhase.Connected -> if (ZokaStark.MAINNET) "Quantic Mainnet · Connected" else "Quantic Testnet · Connected" },
+            Modifier.padding(top = 8.dp), color = if (phase == SyncPhase.OutOfDate) c.warning else c.textMuted,
             textAlign = TextAlign.Center, fontSize = 11.sp, lineHeight = 14.sp)
         Text("Network details", Modifier.padding(top = 6.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onDetails)
             .padding(horizontal = 14.dp, vertical = 10.dp), color = c.accentSoft, fontSize = 13.sp, lineHeight = 16.sp)
@@ -304,8 +316,7 @@ private fun NetworkRing(state: QuanticState, accountId: String) {
                 ?.let { String.format(Locale.US, "%,d", it) } ?: "—", false, top = null, bottom = labelTop)
             Metric("Hashrate", if (state.torEnabled) "—" else displayHashrate(state.hashrateHps), true,
                 top = null, bottom = labelTop)
-            Metric("Sync", when { state.tip <= 0 -> "—"; state.inSync -> "100%"
-                else -> "${(state.progress * 100).toInt().coerceAtMost(99)}%" }, false, top = labelBottom, bottom = null)
+            Metric("Sync", syncPercent(state, animatedSyncProgress(state)), false, top = labelBottom, bottom = null)
             Metric("Difficulty", if (state.torEnabled) "—" else state.difficultyBits?.let { "$it bits" } ?: "—", true,
                 top = labelBottom, bottom = null)
         }
