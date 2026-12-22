@@ -118,11 +118,11 @@ private data class NetworkStatus(val label: String, val color: Color, val connec
 @Composable
 private fun networkStatus(state: QuanticState): NetworkStatus {
     val c = Zk.colors
-    return when {
-        state.error != null && !state.syncing -> NetworkStatus("OUT OF DATE", c.warning, false)
-        state.lastSyncMillis == 0L -> NetworkStatus("CONNECTING", c.textMuted, false)
-        !state.inSync -> NetworkStatus("SYNCING", c.accentSoft, false)
-        else -> NetworkStatus("CONNECTED", c.accentSoft, true)
+    return when (syncPhase(state)) {
+        SyncPhase.OutOfDate -> NetworkStatus("OUT OF DATE", c.warning, false)
+        SyncPhase.Connecting -> NetworkStatus("CONNECTING", c.textMuted, false)
+        SyncPhase.Syncing -> NetworkStatus("SYNCING", c.accentSoft, false)
+        SyncPhase.Connected -> NetworkStatus("CONNECTED", c.accentSoft, true)
     }
 }
 
@@ -168,11 +168,7 @@ internal fun NetworkCard(state: QuanticState, modifier: Modifier = Modifier, onC
             NetworkStat(
                 Icons.Outlined.Sync,
                 "SYNC",
-                when {
-                    state.tip <= 0 -> "—"
-                    state.inSync -> "100%"
-                    else -> "${(state.progress * 100).toInt().coerceAtMost(99)}%"
-                },
+                syncPercent(state, animatedSyncProgress(state)),
                 Modifier.weight(1f),
             )
         }

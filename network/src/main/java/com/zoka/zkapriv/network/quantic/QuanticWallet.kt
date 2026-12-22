@@ -6,7 +6,10 @@ import com.zoka.zkapriv.network.nativebridge.ZokaNativeNetwork
 import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.security.vault.QuanticVault
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -250,15 +254,7 @@ class QuanticWallet @Inject constructor(
         val phrase = phrase()
         var reply = ZokaStark.status(phrase, vault.stateDir, vault.birth())
         return try {
-            var rounds = 0
-            while (!reply.getBoolean("in_sync") || rounds == 0) {
-                if (rounds++ >= MAX_ROUNDS) break
-                currentCoroutineContext().ensureActive()
-                if (vault.torMode) return syncP2p(tor = true)
-                val page = fetchPage(reply.getInt("next"))
-                reply = ZokaStark.addPages(phrase, vault.stateDir, listOf(page), vault.birth())
-                _state.update { it.from(reply).copy(loaded = true) }
-            }
+            reply = readPagesHttps(phrase, reply) ?: return syncP2p(tor = true)
             currentCoroutineContext().ensureActive()
             if (vault.torMode) return syncP2p(tor = true)
             val request = Request.Builder().url("${ZokaStark.API}/checkpoint")
@@ -286,6 +282,53 @@ class QuanticWallet @Inject constructor(
         }
     }
 
+    /** Un paso que se baja mientras el motor procesa el anterior. */
+    private class Prefetch(val starts: List<Int>, val pages: Deferred<Result<List<ByteArray>>>)
+
+    /**
+     * Lee páginas por HTTPS hasta la punta (o hasta [MAX_ROUNDS] pasos) y
+     * devuelve la última respuesta del motor; null si en el medio se prendió el
+     * Modo Tor.
+     *
+     * Lejos de la punta van varias páginas por llamada: cada llamada abre y
+     * guarda el estado (~1 s en el teléfono de 32 bits). Y mientras el motor
+     * procesa un paso se baja el siguiente, de a [PARALLEL_PAGES] páginas: con
+     * una página por vez la descarga era lo que más tardaba (unos 300 KB y
+     * 0,4 a 1,3 s cada una, 15/12).
+     */
+    private suspend fun readPagesHttps(phrase: String, first: JSONObject): JSONObject? = coroutineScope {
+        var reply = first
+        var ahead: Prefetch? = null
+        try {
+            var rounds = 0
+            while (!reply.getBoolean("in_sync") || rounds == 0) {
+                if (rounds++ >= MAX_ROUNDS) break
+                ensureActive()
+                if (vault.torMode) return@coroutineScope null
+                val next = reply.getInt("next")
+                val tip = reply.optInt("tip", 0)
+                // Lo adelantado sirve si empieza donde el motor sigue; si no (el
+                // motor no se quedó con todo), se descarta y se pide de nuevo.
+                val ready = ahead?.takeIf { it.starts.first() == next }
+                if (ready == null) ahead?.pages?.cancel()
+                ahead = null
+                val starts = ready?.starts ?: ScanPlan.starts(next, tip)
+                val pages = ready?.pages?.await()?.getOrThrow() ?: fetchPages(starts)
+                ahead = ScanPlan.following(starts, tip)?.let { following ->
+                    Prefetch(following, async { runCatching { fetchPages(following) } })
+                }
+                reply = ZokaStark.addPages(phrase, vault.stateDir, pages, vault.birth())
+                _state.update { it.from(reply).copy(loaded = true) }
+            }
+            reply
+        } finally {
+            ahead?.pages?.cancel()
+        }
+    }
+
+    private suspend fun fetchPages(starts: List<Int>): List<ByteArray> =
+        fetchInOrder(starts, PARALLEL_PAGES) { fetchPage(it) }
+
     /** Datos de presentación del pedido que ya hacía la app; no agrega conexiones. */
     private fun networkDisplayStats(): NetworkDisplayStats? = runCatching {
         val request = Request.Builder().url("${ZokaStark.API}/status").get().build()
@@ -295,26 +338,44 @@ class QuanticWallet @Inject constructor(
         }
     }.getOrNull()
 
-    /** También las páginas vacías se verifican en Rust: actualizan la punta. */
-    private fun fetchPage(from: Int): ByteArray {
+    /**
+     * También las páginas vacías se verifican en Rust: actualizan la punta.
+     * Si la lectura se cancela, el hilo se interrumpe y el pedido se corta.
+     */
+    private suspend fun fetchPage(from: Int): ByteArray = runInterruptible(Dispatchers.IO) {
         var last: Exception? = null
         for (base in SCAN_BASES) {
-            try {
-                val request = Request.Builder().url("$base?from=$from&count=100")
-                    .header("Cache-Control", "no-cache").get().build()
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} from $base")
-                    // zokascan.cc/scan2 hoy cae en la página del explorador (HTML 200).
-                    // Sin este filtro esa página se toma como cadena y no se prueba la API.
-                    val type = response.header("Content-Type").orEmpty().substringBefore(';').trim()
-                    if (!type.equals("application/octet-stream", ignoreCase = true)) {
-                        throw IllegalStateException("page from $base is $type")
+            var busy = 0
+            while (true) {
+                try {
+                    val request = Request.Builder().url("$base?from=$from&count=${ScanPlan.PAGE_BLOCKS}")
+                        .header("Cache-Control", "no-cache").get().build()
+                    var pause = 0L
+                    val page = http.newCall(request).execute().use { response ->
+                        // La API reparte las páginas: 6 por segundo por cliente. Si
+                        // contesta 429, se espera y se repite en vez de cortar.
+                        if (response.code == 429 && busy < BUSY_RETRIES) {
+                            pause = busyPauseMillis(response.header("Retry-After"))
+                            return@use null
+                        }
+                        if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} from $base")
+                        // zokascan.cc/scan2 hoy cae en la página del explorador (HTML 200).
+                        // Sin este filtro esa página se toma como cadena y no se prueba la API.
+                        val type = response.header("Content-Type").orEmpty().substringBefore(';').trim()
+                        if (!type.equals("application/octet-stream", ignoreCase = true)) {
+                            throw IllegalStateException("page from $base is $type")
+                        }
+                        response.body?.bytes() ?: throw IllegalStateException("Empty answer from $base")
                     }
-                    val bytes = response.body?.bytes() ?: throw IllegalStateException("Empty answer from $base")
-                    return bytes
+                    if (page != null) return@runInterruptible page
+                    busy++
+                    Thread.sleep(pause)
+                } catch (e: Exception) {
+                    // Una cancelación no pasa a la otra fuente: corta acá.
+                    if (e is InterruptedException || Thread.currentThread().isInterrupted) throw e
+                    last = e
+                    break
                 }
-            } catch (e: Exception) {
-                last = e
             }
         }
         throw last ?: IllegalStateException("No page source")
@@ -485,6 +546,14 @@ class QuanticWallet @Inject constructor(
         /** La punta debe estar fresca; la web es la alternativa de lectura. */
         val SCAN_BASES = listOf("${ZokaStark.API}/scan2", "${ZokaStark.EXPLORER}/scan2")
         private const val MAX_ROUNDS = 40
+        /** Páginas que se bajan a la vez: entra en el cupo de la API (6 por segundo, ráfagas de 24). */
+        private const val PARALLEL_PAGES = 3
+        /** Veces que se repite una página si la API contesta 429. */
+        private const val BUSY_RETRIES = 3
+
+        /** La espera ante un 429: lo que pida `Retry-After`, entre 1 y 5 s. */
+        internal fun busyPauseMillis(retryAfter: String?): Long =
+            (retryAfter?.trim()?.toLongOrNull() ?: 1L).coerceIn(1L, 5L) * 1000L
         private const val TAG = "QuanticWallet"
         const val ATOMS_PER_ZKA = 1_000_000L
 
