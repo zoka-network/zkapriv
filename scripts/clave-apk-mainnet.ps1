@@ -14,7 +14,10 @@
   -Crear      genera la clave (nunca pisa una existente) y muestra su huella.
   -Huella     muestra la huella SHA-256 del certificado (es pública).
   -Compilar   arma el APK release de la mainnet, firmado. Pide -Api y
-              -Explorer, las direcciones de la mainnet.
+              -Explorer, las direcciones de la mainnet, y -Genesis, el hash
+              del bloque 1 que firman sus checkpoints. Las claves de un
+              ensayo nunca van en este APK: el de un ensayo se arma en debug
+              (README, «The mainnet app»).
   -Respaldar  copia la clave a -Destino protegida con una contraseña que
               elegís vos (sin ella la copia no sirve). Lo corre el usuario.
   -Restaurar  lo inverso, en una PC nueva, desde -Origen. Lo corre el usuario.
@@ -22,7 +25,7 @@
 .EXAMPLE
   .\scripts\clave-apk-mainnet.ps1 -Crear
   .\scripts\clave-apk-mainnet.ps1 -Respaldar
-  .\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://api.ejemplo -Explorer https://ejemplo
+  .\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://api.ejemplo -Explorer https://ejemplo -Genesis <64 hex>
 #>
 [CmdletBinding()]
 param(
@@ -33,6 +36,7 @@ param(
     [switch]$Restaurar,
     [string]$Api,
     [string]$Explorer,
+    [string]$Genesis,
     [string]$Destino = 'D:\Respaldo-Zoka-clave-apk-mainnet',
     [string]$Origen = 'D:\Respaldo-Zoka-clave-apk-mainnet'
 )
@@ -163,6 +167,9 @@ try {
         if (-not $Api -or -not $Explorer) {
             throw 'La app de la mainnet necesita -Api y -Explorer (las direcciones de la mainnet).'
         }
+        if ($Genesis -notmatch '^\s*[0-9a-fA-F]{64}\s*$') {
+            throw 'La app de la mainnet necesita -Genesis, el hash del bloque 1 (64 hex).'
+        }
         Set-Item "Env:$VarClave" (Get-Contrasena)
         Set-Item 'Env:ZKAPRIV_MAINNET_KEYSTORE' $Almacen
         $antesJava = $env:JAVA_HOME
@@ -170,7 +177,7 @@ try {
         Push-Location $Repo
         try {
             $gradle = Join-Path $Repo 'gradlew.bat'
-            & $gradle 'assembleRelease' '-Pzkapriv.network=mainnet' "-Pzkapriv.api=$Api" "-Pzkapriv.explorer=$Explorer"
+            & $gradle 'assembleRelease' '-Pzkapriv.network=mainnet' "-Pzkapriv.api=$Api" "-Pzkapriv.explorer=$Explorer" "-Pzkapriv.checkpointGenesis=$($Genesis.Trim())"
             if ($LASTEXITCODE -ne 0) { throw "Gradle terminó con $LASTEXITCODE" }
         } finally {
             Pop-Location
