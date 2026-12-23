@@ -75,8 +75,29 @@ is random and kept with Windows DPAPI), backs it up under a password of your
 choice, restores it on another PC, and builds the signed APK:
 
 ```powershell
-.\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://<mainnet API> -Explorer https://<mainnet explorer>
+.\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://<mainnet API> -Explorer https://<mainnet explorer> -Genesis <block 1 hash>
 ```
+
+Since node 5.5.0 the mainnet's checkpoints also sign the hash of block 1, so a
+mainnet build needs `-Pzkapriv.checkpointGenesis=<64 hex>` and fails without
+it. The hash comes with the build, never from a server. Once the engine has
+the mainnet's genesis compiled in, the engine's own copy counts.
+
+A rehearsal of the mainnet runs on its own block 1 and its own authority keys.
+Its app is a debug build that carries both. The authority file has the format
+of the node's `crates/zoka-light/authority/quantic-mainnet.json` and is checked
+when the app is built:
+
+```powershell
+.\gradlew assembleDebug -Pzkapriv.network=mainnet -Pzkapriv.api=https://<rehearsal API> `
+  -Pzkapriv.explorer=https://<rehearsal explorer> `
+  -Pzkapriv.checkpointGenesis=<rehearsal block 1> `
+  -Pzkapriv.checkpointAuthority=C:\path\to\rehearsal-authority.json
+```
+
+The app copies the file to its private storage and points the engine to it
+(`CheckpointTrust`). Rehearsal keys never go into a signed APK: with
+`-Pzkapriv.checkpointAuthority`, any release or staging task fails.
 
 ## Security
 

@@ -129,8 +129,9 @@ object ZokaStark {
     /**
      * Confirma lo leído contra un checkpoint traído por HTTPS (el JSON de
      * `/checkpoint`): Rust verifica la firma híbrida (Ed25519 + ML-DSA-65) del
-     * equipo. Devuelve el estado, con `verified`; si no coincide, la billetera
-     * vuelve a empezar y es una [StarkException].
+     * equipo. En la mainnet, firmada sobre el bloque 1 de esta build
+     * ([CheckpointTrust]). Devuelve el estado, con `verified`; si no coincide,
+     * la billetera vuelve a empezar y es una [StarkException].
      */
     fun confirmCheckpoint(phrase: String, stateDir: String, checkpointJson: String): JSONObject =
         call(base(phrase, stateDir).put("checkpoint", JSONObject(checkpointJson)), ::confirmCheckpoint0)
