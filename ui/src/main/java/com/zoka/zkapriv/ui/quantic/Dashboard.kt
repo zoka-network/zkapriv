@@ -145,7 +145,7 @@ private fun zkaLogo(height: TextUnit, tint: Color) = InlineTextContent(
         placeholderVerticalAlign = PlaceholderVerticalAlign.AboveBaseline),
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Image(painterResource(R.drawable.zkapriv_logo_mark), "ZKA", Modifier.fillMaxHeight().aspectRatio(600f / 740f),
+        Image(painterResource(R.drawable.zkapriv_logo_mark), ZokaStark.TICKER, Modifier.fillMaxHeight().aspectRatio(600f / 740f),
             colorFilter = ColorFilter.tint(tint))
     }
 }

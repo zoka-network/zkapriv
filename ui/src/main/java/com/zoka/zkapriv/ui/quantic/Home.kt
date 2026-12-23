@@ -126,7 +126,7 @@ private fun networkStatus(state: QuanticState): NetworkStatus {
     }
 }
 
-/** "QUANTIC TESTNET · CONNECTED" con la altura, el hashrate y la sincronización. */
+/** "QUANTIC TESTNET · CONNECTED" (o MAINNET) con la altura, el hashrate y la sincronización. */
 @Composable
 internal fun NetworkCard(state: QuanticState, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val c = Zk.colors
@@ -137,7 +137,7 @@ internal fun NetworkCard(state: QuanticState, modifier: Modifier = Modifier, onC
             AccentDot(size = 7.dp)
             Spacer(Modifier.width(10.dp))
             Text(
-                "QUANTIC TESTNET",
+                if (ZokaStark.MAINNET) "QUANTIC MAINNET" else "QUANTIC TESTNET",
                 style = label,
                 color = c.text,
                 modifier = Modifier.weight(1f),
