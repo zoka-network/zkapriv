@@ -1,5 +1,6 @@
 package com.zoka.zkapriv.network.quantic
 
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -23,15 +24,19 @@ class ViewKeyScopeTest {
     }
 
     @Test fun eachScopeRequiresItsOwnKindAndNetworkPrefix() {
-        assertEquals("zqtestviewin2fixture", ViewKeyScope.INCOMING.validateExport("incoming", "zqtestviewin2fixture"))
-        assertEquals("zqtestview2fixture", ViewKeyScope.FULL.validateExport("full", "zqtestview2fixture"))
-        for (invalid in listOf("zqviewin2fixture", "zqtestviewin2", "")) {
+        // The build's network (testnet, or mainnet with -Pzkapriv.network=mainnet) and the other one.
+        val incoming = ViewKeyScope.INCOMING.prefixOn(ZokaStark.NETWORK)
+        val full = ViewKeyScope.FULL.prefixOn(ZokaStark.NETWORK)
+        val otherIncoming = ViewKeyScope.INCOMING.prefixOn(if (ZokaStark.MAINNET) "testnet" else "mainnet")
+        assertEquals("${incoming}fixture", ViewKeyScope.INCOMING.validateExport("incoming", "${incoming}fixture"))
+        assertEquals("${full}fixture", ViewKeyScope.FULL.validateExport("full", "${full}fixture"))
+        for (invalid in listOf("${otherIncoming}fixture", incoming, "")) {
             assertThrows(IllegalStateException::class.java) {
                 ViewKeyScope.INCOMING.validateExport("incoming", invalid)
             }
         }
         assertThrows(IllegalStateException::class.java) {
-            ViewKeyScope.FULL.validateExport("incoming", "zqtestviewin2fixture")
+            ViewKeyScope.FULL.validateExport("incoming", "${incoming}fixture")
         }
     }
 
