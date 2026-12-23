@@ -98,6 +98,7 @@ android {
         jniLibs {
             // cargo-ndk puede dejar .so intermedios; solo se carga el motor.
             excludes += "**/libiroh*.so"
+            excludes += "**/libif_watch*.so"
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
