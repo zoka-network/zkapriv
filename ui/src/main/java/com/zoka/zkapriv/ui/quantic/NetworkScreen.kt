@@ -80,7 +80,8 @@ internal fun NetworkContent(state: QuanticState, tor: Boolean, onBack: () -> Uni
 }
 
 internal fun sourceName(source: String?) = when (source) {
-    "https" -> ZokaStark.EXPLORER.removePrefix("https://")
+    // El API del que lee, no el explorador: en la mainnet son sitios distintos.
+    "https" -> ZokaStark.API.removePrefix("https://").substringBefore("/")
     "tor" -> "onion seed (Tor)"
     "p2p" -> "seed (P2P)"
     else -> "—"
