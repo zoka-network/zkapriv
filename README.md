@@ -5,7 +5,7 @@ testnet of a blockchain with private payments by default and a post-quantum
 private pool. Your phone builds the STARK proof of every payment; your 24
 recovery words and keys never leave it. Testnet coins have no value.
 
-Current version: **4.2.3**, where the PIN always confirms a payment and the lock keeps a payment you were confirming, for
+Current version: **4.2.4**, whose wallet engine follows Zoka node 5.5 and checks each signed checkpoint in one place, for
 Android 8 or later on `arm64-v8a` and `armeabi-v7a`. Download the APK and its `SHA256SUMS.txt` from
 [Releases](https://github.com/zoka-network/zkapriv/releases/latest); from 4.0.1
 on, `SHA256SUMS.txt.sig` signs the checksum list with Zoka's release key

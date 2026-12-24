@@ -33,8 +33,8 @@ android {
         applicationId = if (mainnetBuild) "com.zoka.zkapriv.mainnet" else "com.zoka.zkapriv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "4.2.3"
+        versionCode = 29
+        versionName = "4.2.4"
         manifestPlaceholders["appLabel"] = if (mainnetBuild) "ZKAPriv" else "ZKAPriv Testnet"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
