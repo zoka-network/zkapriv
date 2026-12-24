@@ -16,7 +16,9 @@
   -Compilar   arma el APK release de la mainnet, firmado. Pide -Api y
               -Explorer, las direcciones de la mainnet.
   -Respaldar  copia la clave a -Destino protegida con una contraseña que
-              elegís vos (sin ella la copia no sirve). Lo corre el usuario.
+              elegís vos (sin ella la copia no sirve). Con -ContrasenaNueva
+              genera una al azar y la guarda en ese archivo, que va en otra
+              carpeta que la copia; si no, la pide por teclado.
   -Restaurar  lo inverso, en una PC nueva, desde -Origen. Lo corre el usuario.
 
 .EXAMPLE
@@ -34,7 +36,8 @@ param(
     [string]$Api,
     [string]$Explorer,
     [string]$Destino = 'D:\Respaldo-Zoka-clave-apk-mainnet',
-    [string]$Origen = 'D:\Respaldo-Zoka-clave-apk-mainnet'
+    [string]$Origen = 'D:\Respaldo-Zoka-clave-apk-mainnet',
+    [string]$ContrasenaNueva
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -183,7 +186,25 @@ try {
         Set-Item "Env:$VarClave" (Get-Contrasena)
         $destinoArchivo = Join-Path $Destino $Copia
         if (Test-Path $destinoArchivo) { throw "Ya hay una copia en $destinoArchivo. No se pisa." }
-        Set-Item "Env:$VarCopia" (Read-ContrasenaNueva)
+        if ($ContrasenaNueva) {
+            # Al azar, a un archivo aparte; no se muestra.
+            if (Test-Path $ContrasenaNueva) { throw "Ya existe $ContrasenaNueva. No se pisa." }
+            $carpetaContrasena = Split-Path -Parent ([IO.Path]::GetFullPath($ContrasenaNueva))
+            if ($carpetaContrasena -eq [IO.Path]::GetFullPath($Destino).TrimEnd('\')) {
+                throw 'La contraseña va en otra carpeta que la copia.'
+            }
+            New-Item -ItemType Directory -Force -Path $carpetaContrasena | Out-Null
+            $nueva = New-Contrasena
+            @(
+                'Contraseña de la copia de la clave que firma ZKAPriv para la mainnet.',
+                "La copia está en $Destino. Pasala a papel y guardala lejos de la copia.",
+                $nueva
+            ) | Set-Content -Encoding utf8 -Path $ContrasenaNueva
+            Set-Item "Env:$VarCopia" $nueva
+            $nueva = $null
+        } else {
+            Set-Item "Env:$VarCopia" (Read-ContrasenaNueva)
+        }
         New-Item -ItemType Directory -Force -Path $Destino | Out-Null
         # La copia es otro PKCS12 con la misma clave, cerrado con tu contraseña.
         Invoke-Programa $Keytool @('-importkeystore', '-srckeystore', $Almacen, '-srcstoretype', 'PKCS12',
