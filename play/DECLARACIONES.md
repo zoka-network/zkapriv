@@ -6,13 +6,19 @@ no está acá, la regla es la misma: contestar lo que la app hace, no lo que
 quisiéramos que haga.
 
 Revisado en el código el 25/12/2026:
-- Permisos del manifiesto: `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA`
-  (opcional, solo para leer QR) y `USE_BIOMETRIC` (opcional). Sin servicios en
-  primer plano (el `LocalProverService` viejo se saca con `tools:node="remove"`).
+- Permisos de la app: `INTERNET`, `ACCESS_NETWORK_STATE`, `CAMERA` (opcional,
+  solo para leer QR) y `USE_BIOMETRIC` / `USE_FINGERPRINT` (opcional). El
+  manifiesto del AAB suma `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED` y
+  `FOREGROUND_SERVICE`, que trae WorkManager (`androidx.work`). No hay
+  permisos `FOREGROUND_SERVICE_<tipo>`, así que la consola no pide la
+  declaración de servicios en primer plano. El `LocalProverService` viejo se
+  saca con `tools:node="remove"`. No está `AD_ID`.
 - Sin bibliotecas de analítica, publicidad ni informes de fallos (ni Firebase,
-  ni Crashlytics, ni Sentry). La pantalla Quantic no pide precios (el módulo
-  `price` viejo, con CoinGecko y CoinPaprika, no está en ninguna pantalla a la
-  que se llegue).
+  ni Crashlytics, ni Sentry). **Una excepción:** el lector de QR es ML Kit de
+  Google (`com.google.mlkit:barcode-scanning`, incluido en la app), y ML Kit le
+  manda a Google datos de diagnóstico cuando se usa. Va declarado abajo.
+- La pantalla Quantic no pide precios. El módulo `price` viejo, con CoinGecko
+  y CoinPaprika, no está en ninguna pantalla a la que se llegue.
 - `android:allowBackup="false"`: Android no copia los datos de la app a la nube.
 - Servidores a los que habla: la API pública de la red (en la testnet
   `api.zokascan.cc`; en la mainnet `api.zoka.network`), el explorador como
@@ -22,7 +28,10 @@ Revisado en el código el 25/12/2026:
 ## Seguridad de los datos (Data safety)
 
 **¿La app recopila o comparte alguno de los tipos de datos del usuario
-requeridos?** → **Sí**, por un solo dato, y con estas respuestas:
+requeridos?** → **Sí**: la dirección publicada en el directorio (tabla 1) y
+los diagnósticos de ML Kit (tabla 2).
+
+**Tabla 1. La dirección en el directorio**
 
 | Pregunta | Respuesta | Por qué |
 | --- | --- | --- |
@@ -33,6 +42,28 @@ requeridos?** → **Sí**, por un solo dato, y con estas respuestas:
 | ¿Es efímero? | No | El directorio lo guarda para que otros puedan pagar a la dirección corta. |
 | ¿Es obligatorio u opcional? | Obligatorio | La app la publica sin preguntar; el usuario no la puede apagar. |
 | Finalidad | Funcionalidad de la app | Que otros puedan pagar a la dirección corta. |
+
+**Tabla 2. Los diagnósticos del lector de QR (ML Kit de Google)**
+
+Según la página de Google sobre ML Kit y Data safety
+(developers.google.com/ml-kit/android-data-disclosure), cuando se usa una
+función de ML Kit la biblioteca manda: modelo, fabricante y versión de
+Android; nombre y versión de la app; un identificador por instalación (no
+identifica a la persona ni al aparato); tiempos, configuración, tamaños,
+eventos y códigos de error. Lo usa para diagnóstico y estadísticas de uso. No
+lo pasa a terceros y va por HTTPS.
+
+| Pregunta | Respuesta |
+| --- | --- |
+| Tipos de dato | **Información y rendimiento de la app → Diagnóstico** y **Dispositivo u otros identificadores** |
+| ¿Recopilado o compartido? | Recopilado (lo recibe Google como proveedor de la biblioteca; no se comparte con terceros) |
+| ¿Es efímero? | No |
+| ¿Obligatorio u opcional? | Obligatorio (la app no lo puede apagar; solo pasa si se usa el lector de QR) |
+| Finalidad | Estadísticas (Analytics) |
+| ¿Cifrado en tránsito? | Sí |
+
+Si alguna vez se quiere sacar esta tabla, hay que cambiar el lector de QR por
+uno sin ML Kit: la app ya trae ZXing para dibujar los códigos.
 
 Lo que **no** se declara, y por qué:
 - **Los pagos.** Salen del teléfono con su prueba y sus salidas cifradas para el

@@ -107,7 +107,12 @@ versión de la mainnet como una actualización más, porque tiene un
 
 Esta rama es el código congelado de la app (`d2f0048`) más el armado de Play
 (AGP 8.5.1, Gradle 8.7, los tipos `play` y `playPreview`), el arreglo de las
-marcas de arriba y las direcciones de ejemplo de la vista de diseño. En una
+marcas de arriba, las direcciones de ejemplo de la vista de diseño y dos
+bibliotecas al día para las páginas de 16 KB: CameraX 1.3.0 → 1.4.2 y ML Kit
+barcode-scanning 17.2.0 → 17.3.0. Sus `.so` de 64 bits estaban alineadas a
+4 KB y Play las rechaza; con estas versiones todas las de `arm64-v8a` quedan
+en 16 KB. El lector de QR se probó en el teléfono con la variante del ensayo:
+abre la cámara y carga el decodificador. En una
 build de la mainnet, el arreglo no cambia nada: no hay meta-dato y las claves
 son las mismas.
 

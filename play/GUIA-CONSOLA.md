@@ -136,8 +136,9 @@ content). Las respuestas están en [DECLARACIONES.md](DECLARACIONES.md):
 - **Clasificación del contenido:** el cuestionario IARC, con
   `zokanetwork@proton.me`.
 - **Público objetivo:** 18 años o más.
-- **Seguridad de los datos:** la tabla. El único dato es la dirección corta
-  que la app anota sola en el directorio de la red.
+- **Seguridad de los datos:** las dos tablas. La dirección corta que la app
+  anota sola en el directorio de la red, y los diagnósticos que el lector de QR
+  (ML Kit de Google) le manda a Google cuando se usa.
 - **Apps gubernamentales:** No.
 - **Funciones financieras:** billetera de criptomonedas **sin custodia**.
   Nada de exchange, compra ni venta.
