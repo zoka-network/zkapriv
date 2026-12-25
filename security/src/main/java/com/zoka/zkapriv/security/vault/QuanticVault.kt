@@ -2,6 +2,7 @@ package com.zoka.zkapriv.security.vault
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.util.Base64
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -108,7 +109,7 @@ class QuanticVault @Inject constructor(
         prefs.edit()
             .putString(key(KEY_PHRASE, id), normalized)
             .putInt(key(KEY_BIRTH, id), birth)
-            .putBoolean(key(KEY_PUBLISHED, id), false)
+            .putBoolean(publishedKey(id), false)
             .putString("$KEY_NAME.$id", name.trim().ifEmpty { "Wallet ${all.size + 1}" })
             .putString(KEY_WALLETS, (all + id).joinToString(","))
             .commit()
@@ -135,7 +136,7 @@ class QuanticVault @Inject constructor(
         prefs.edit()
             .remove(key(KEY_PHRASE, id))
             .remove(key(KEY_BIRTH, id))
-            .remove(key(KEY_PUBLISHED, id))
+            .remove(publishedKey(id))
             .remove(key(KEY_PUBLIC_ACCOUNT, id))
             .apply { (1..MAX_EXTRA_ADDRESSES).forEach { remove(extraKey(id, it)) } }
             .apply { (0..MAX_EXTRA_ADDRESSES).forEach { remove(publishedAtKey(id, it)) } }
@@ -163,7 +164,7 @@ class QuanticVault @Inject constructor(
             .putString(KEY_PHRASE, normalize(phrase))
             .putInt(KEY_BIRTH, birth)
             .putBoolean(KEY_READY, false)
-            .putBoolean(KEY_PUBLISHED, false)
+            .putBoolean(publishedKey(MAIN), false)
             .remove(KEY_PUBLIC_ACCOUNT)
             .apply { (1..MAX_EXTRA_ADDRESSES).forEach { remove(extraKey(MAIN, it)) } }
             .apply { (0..MAX_EXTRA_ADDRESSES).forEach { remove(publishedAtKey(MAIN, it)) } }
@@ -243,11 +244,24 @@ class QuanticVault @Inject constructor(
         get() = isPublished(activeId())
         set(value) = setPublished(activeId(), value)
 
-    fun isPublished(id: String): Boolean = prefs.getBoolean(key(KEY_PUBLISHED, id), false)
+    /**
+     * Las marcas de «dirección anotada en el directorio» son de una sola red.
+     * La prueba cerrada de Google Play («ZKAPriv Preview») usa el id de la
+     * mainnet sobre la testnet y declara en su manifiesto [META_PUBLISH_SCOPE];
+     * así sus marcas van con otro nombre y no le dicen a la versión de la
+     * mainnet que llega encima que la dirección ya está anotada, porque en la
+     * mainnet no lo está (sin esto pasaba hasta una semana sin anotarse). En
+     * las demás builds no hay meta-dato y las claves son las de siempre.
+     */
+    private val publishedBase: String by lazy { publishedKeyBase(publishScopeOf(context)) }
+
+    private fun publishedKey(id: String): String = key(publishedBase, id)
+
+    fun isPublished(id: String): Boolean = prefs.getBoolean(publishedKey(id), false)
 
     /** Con el id explícito: una publicación que termina tras cambiar de billetera marca la suya. */
     fun setPublished(id: String, value: Boolean) {
-        prefs.edit().putBoolean(key(KEY_PUBLISHED, id), value).apply()
+        prefs.edit().putBoolean(publishedKey(id), value).apply()
     }
 
     /**
@@ -263,7 +277,7 @@ class QuanticVault @Inject constructor(
         else prefs.edit().putBoolean(extraKey(id, index), value).apply()
     }
 
-    private fun extraKey(id: String, index: Int) = "${key(KEY_PUBLISHED, id)}#$index"
+    private fun extraKey(id: String, index: Int) = "${publishedKey(id)}#$index"
 
     /**
      * Cuándo se anotó por última vez la dirección `index` (ms desde 1970): 0
@@ -277,7 +291,7 @@ class QuanticVault @Inject constructor(
     }
 
     private fun publishedAtKey(id: String, index: Int) =
-        (if (index == 0) key(KEY_PUBLISHED, id) else extraKey(id, index)) + "@at"
+        (if (index == 0) publishedKey(id) else extraKey(id, index)) + "@at"
 
     /** Borra todas las billeteras v3 de este teléfono: frases, PIN y estado. */
     fun wipe() {
@@ -323,6 +337,8 @@ class QuanticVault @Inject constructor(
         private const val KEY_BIOMETRIC = "biometric"
         private const val KEY_TOR = "tor_mode"
         private const val KEY_PUBLISHED = "address_published"
+        /** Meta-dato del manifiesto con la red de las marcas de publicación (solo en la prueba cerrada). */
+        const val META_PUBLISH_SCOPE = "com.zoka.zkapriv.publish_scope"
         private const val KEY_WALLETS = "wallets"
         private const val KEY_ACTIVE = "active_wallet"
         private const val KEY_NAME = "name"
@@ -331,5 +347,18 @@ class QuanticVault @Inject constructor(
         const val MAX_NAME = 24
         /** Además de la principal: el motor admite ocho direcciones por billetera. */
         const val MAX_EXTRA_ADDRESSES = 7
+
+        /** Vacío o sin meta-dato: la clave de siempre; si no, la clave con su red. */
+        internal fun publishedKeyBase(scope: String?): String =
+            scope?.trim()?.takeIf { it.isNotEmpty() }?.let { "$KEY_PUBLISHED~$it" } ?: KEY_PUBLISHED
+
+        private fun publishScopeOf(context: Context): String = try {
+            val manager = context.packageManager
+            val name = context.packageName
+            if (manager == null || name == null) ""
+            else manager.getApplicationInfo(name, PackageManager.GET_META_DATA).metaData?.getString(META_PUBLISH_SCOPE).orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
     }
 }
