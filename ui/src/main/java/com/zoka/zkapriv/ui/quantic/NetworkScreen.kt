@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticState
 import com.zoka.zkapriv.ui.components.HintText
 import com.zoka.zkapriv.ui.components.KeyValueRow
@@ -36,7 +37,7 @@ internal fun NetworkContent(state: QuanticState, tor: Boolean, onBack: () -> Uni
     ZkScreen(title = "Network", onBack = onBack) {
         NetworkCard(state)
         Panel(title = "Your wallet") {
-            KeyValueRow("Network", "Zoka Quantic Testnet v3")
+            KeyValueRow("Network", if (ZokaStark.MAINNET) "Zoka Quantic Mainnet" else "Zoka Quantic Testnet v3")
             KeyValueRow("Blocks read", if (state.tip > 0) "%,d / %,d".format(state.height, state.tip) else "—")
             KeyValueRow(
                 "Verified through",
@@ -71,7 +72,7 @@ internal fun NetworkContent(state: QuanticState, tor: Boolean, onBack: () -> Uni
             HintText("Your phone generates every proof. Amounts and recipients stay private; without Tor, the seeds see your IP.")
         }
         Text(
-            "Test network · Testnet ZKA have no value.",
+            if (ZokaStark.MAINNET) "Zoka Quantic Mainnet · ZOKA have real value." else "Test network · Testnet ZKA have no value.",
             style = MaterialTheme.typography.bodySmall,
             color = Zk.colors.textMuted,
         )
@@ -79,7 +80,8 @@ internal fun NetworkContent(state: QuanticState, tor: Boolean, onBack: () -> Uni
 }
 
 internal fun sourceName(source: String?) = when (source) {
-    "https" -> "zokascan.cc"
+    // El API del que lee, no el explorador: en la mainnet son sitios distintos.
+    "https" -> ZokaStark.API.removePrefix("https://").substringBefore("/")
     "tor" -> "onion seed (Tor)"
     "p2p" -> "seed (P2P)"
     else -> "—"

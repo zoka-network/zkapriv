@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoka.zkapriv.core.preferences.ThemeManager
 import com.zoka.zkapriv.core.preferences.ThemeMode
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.QuanticState
 import com.zoka.zkapriv.network.quantic.QuanticWallet
 import com.zoka.zkapriv.network.quantic.ViewKeyScope
@@ -215,7 +216,7 @@ class WalletViewModel @Inject constructor(
      * Lee las direcciones y publica la corta de cada una en una semilla, sin
      * que el usuario toque nada. ZSilent paga a una corta solo si su nodo la
      * tiene en el directorio; si no, la API responde 404. Reintenta cada 15 s
-     * hasta que la red las tenga todas.
+     * hasta que la red las tenga todas, y a la semana las vuelve a anotar.
      */
     private suspend fun keepAddressesPublished() {
         while (currentCoroutineContext().isActive) {
@@ -226,18 +227,18 @@ class WalletViewModel @Inject constructor(
             if (list != null) {
                 _addresses.value = list
                 refreshWallets() // Incluye la identidad pública obtenida por el flujo existente.
-                for (address in list.filterNot { it.published }) {
+                for (address in list.filter { it.due }) {
                     val accepted = if (address.index == 0) publishAddress() else publishExtra(address.index)
                     if (accepted.getOrNull() == true) markPublished(address.index)
                 }
-                if (_addresses.value.all { it.published }) return
+                if (_addresses.value.none { it.due }) return
             }
             delay(15_000)
         }
     }
 
     private fun markPublished(index: Int) {
-        _addresses.update { list -> list.map { if (it.index == index) it.copy(published = true) else it } }
+        _addresses.update { list -> list.map { if (it.index == index) it.copy(published = true, due = false) else it } }
     }
 
     fun stopSync() {
@@ -313,7 +314,7 @@ class WalletViewModel @Inject constructor(
                 _sendState.value = _sendState.value.copy(running = false,
                     error = when {
                         state.value.pendingTxid != null -> "The network response was interrupted. Your payment may have been accepted; funds stay reserved until confirmation or expiry."
-                        e.message.orEmpty().contains("direccion", ignoreCase = true) -> "Could not resolve the recipient. Check the address or ask for their full address."
+                        e.message.orEmpty().contains("direccion", ignoreCase = true) -> "Could not resolve the recipient. Check the address or ask for their ${ZokaStark.FULL_NAME.lowercase()}."
                         else -> "Could not complete the payment. Check your connection and available balance, then try again."
                     })
             } finally {

@@ -34,8 +34,32 @@ object ZokaStark {
         error
     }
 
-    /** La red de ZKAPriv 3. */
-    const val NETWORK = "testnet"
+    /**
+     * La red de esta build (`Profile::named` del nodo): `testnet`, o `mainnet`
+     * en la de la mainnet (`-Pzkapriv.network=mainnet`). Una app por red.
+     */
+    val NETWORK: String = com.zoka.zkapriv.network.BuildConfig.ZOKA_NETWORK
+
+    /** Si esta build es la de la mainnet. */
+    val MAINNET: Boolean get() = NETWORK == "mainnet"
+
+    /**
+     * La moneda: ZOKA en la mainnet y ZKA en la testnet (el `ticker` del API
+     * del nodo). Los montos son los mismos; cambia lo que se lee.
+     */
+    val TICKER: String get() = if (MAINNET) "ZOKA" else "ZKA"
+
+    /**
+     * Cómo llama la app a las direcciones. En la mainnet hay una sola (`ZQ…`,
+     * 63 caracteres; la de un exchange lleva el código adentro) y la larga es
+     * la «full payment key». La testnet sigue con sus cortas y completas.
+     */
+    val SHORT_NAME: String get() = if (MAINNET) "Address" else "Short"
+    val FULL_NAME: String get() = if (MAINNET) "Full payment key" else "Full address"
+
+    /** El API HTTPS de la red (checkpoint, estado y páginas) y su explorador. */
+    val API: String = com.zoka.zkapriv.network.BuildConfig.ZOKA_API
+    val EXPLORER: String = com.zoka.zkapriv.network.BuildConfig.ZOKA_EXPLORER
 
     class StarkException(message: String) : Exception(message)
 
@@ -105,8 +129,9 @@ object ZokaStark {
     /**
      * Confirma lo leído contra un checkpoint traído por HTTPS (el JSON de
      * `/checkpoint`): Rust verifica la firma híbrida (Ed25519 + ML-DSA-65) del
-     * equipo. Devuelve el estado, con `verified`; si no coincide, la billetera
-     * vuelve a empezar y es una [StarkException].
+     * equipo. En la mainnet, firmada sobre el bloque 1 de esta build
+     * ([CheckpointTrust]). Devuelve el estado, con `verified`; si no coincide,
+     * la billetera vuelve a empezar y es una [StarkException].
      */
     fun confirmCheckpoint(phrase: String, stateDir: String, checkpointJson: String): JSONObject =
         call(base(phrase, stateDir).put("checkpoint", JSONObject(checkpointJson)), ::confirmCheckpoint0)
