@@ -34,7 +34,7 @@
 
 .EXAMPLE
   .\scripts\clave-subida-play.ps1 -Crear
-  .\scripts\clave-subida-play.ps1 -Respaldar -ContrasenaNueva D:\Respaldo-Zoka-contrasenas\clave-subida-play-contrasena.txt
+  .\scripts\clave-subida-play.ps1 -Respaldar -Destino <carpeta de la copia> -ContrasenaNueva <otra carpeta>\clave-subida-play-contrasena.txt
   .\scripts\clave-subida-play.ps1 -Preview -VersionCode 1
   .\scripts\clave-subida-play.ps1 -Mainnet -Api https://api.zoka.network -Explorer https://explorer.zoka.network -Genesis <64 hex>
 #>
@@ -51,8 +51,8 @@ param(
     [string]$Explorer,
     [string]$Genesis,
     [string]$Salida,
-    [string]$Destino = 'D:\Respaldo-Zoka-clave-subida-play',
-    [string]$Origen = 'D:\Respaldo-Zoka-clave-subida-play',
+    [string]$Destino,
+    [string]$Origen,
     [string]$ContrasenaNueva,
     [int]$VersionCode = 1
 )
@@ -70,6 +70,11 @@ $Repo = Split-Path -Parent $PSScriptRoot
 $VarClave = 'ZKAPRIV_PLAY_UPLOAD_PASSWORD'
 $VarAlmacen = 'ZKAPRIV_PLAY_UPLOAD_KEYSTORE'
 $VarCopia = 'ZKAPRIV_BACKUP_PASSWORD'
+
+# Las carpetas de la copia no tienen valor por omisión: cada uno elige
+# dónde guarda la suya, y esa ruta no va en un repositorio público.
+if ($Respaldar -and -not $Destino) { throw 'Falta -Destino: la carpeta donde va la copia (fuera de esta PC si se puede).' }
+if ($Restaurar -and -not $Origen) { throw 'Falta -Origen: la carpeta donde está la copia.' }
 
 $elegidas = @($Crear, $Huella, $Certificado, $Preview, $Mainnet, $Respaldar, $Restaurar) | Where-Object { $_ }
 if (@($elegidas).Count -ne 1) {

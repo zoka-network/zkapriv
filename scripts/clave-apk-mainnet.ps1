@@ -26,7 +26,7 @@
 
 .EXAMPLE
   .\scripts\clave-apk-mainnet.ps1 -Crear
-  .\scripts\clave-apk-mainnet.ps1 -Respaldar
+  .\scripts\clave-apk-mainnet.ps1 -Respaldar -Destino <carpeta de la copia>
   .\scripts\clave-apk-mainnet.ps1 -Compilar -Api https://api.ejemplo -Explorer https://ejemplo -Genesis <64 hex>
 #>
 [CmdletBinding()]
@@ -39,8 +39,8 @@ param(
     [string]$Api,
     [string]$Explorer,
     [string]$Genesis,
-    [string]$Destino = 'D:\Respaldo-Zoka-clave-apk-mainnet',
-    [string]$Origen = 'D:\Respaldo-Zoka-clave-apk-mainnet',
+    [string]$Destino,
+    [string]$Origen,
     [string]$ContrasenaNueva
 )
 $ErrorActionPreference = 'Stop'
@@ -56,6 +56,11 @@ $Keytool = Join-Path $Jdk 'bin\keytool.exe'
 $Repo = Split-Path -Parent $PSScriptRoot
 $VarClave = 'ZKAPRIV_MAINNET_KEYSTORE_PASSWORD'
 $VarCopia = 'ZKAPRIV_BACKUP_PASSWORD'
+
+# Las carpetas de la copia no tienen valor por omisión: cada uno elige
+# dónde guarda la suya, y esa ruta no va en un repositorio público.
+if ($Respaldar -and -not $Destino) { throw 'Falta -Destino: la carpeta donde va la copia (fuera de esta PC si se puede).' }
+if ($Restaurar -and -not $Origen) { throw 'Falta -Origen: la carpeta donde está la copia.' }
 
 $elegidas = @($Crear, $Huella, $Compilar, $Respaldar, $Restaurar) | Where-Object { $_ }
 if (@($elegidas).Count -ne 1) {
