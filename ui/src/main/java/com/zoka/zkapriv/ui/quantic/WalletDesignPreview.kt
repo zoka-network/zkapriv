@@ -174,11 +174,18 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
     }
 }
 
-/** No es una dirección real: estos QR solo sirven para revisar el diseño. */
-private fun sampleAddress(index: Int) = WalletAddress(
-    index, "zqtest2SampleOnly" + "abcd1234".repeat(5) + index,
-    "zqtest2SampleOnly" + "abcd1234".repeat(160) + index, true,
-)
+/**
+ * No es una dirección real: estos QR solo sirven para revisar el diseño. Con
+ * el prefijo de la red de la build, así las capturas de la mainnet no muestran
+ * una dirección de la testnet.
+ */
+private fun sampleAddress(index: Int): WalletAddress {
+    val (short, full) = if (com.zoka.zkapriv.network.nativebridge.ZokaStark.MAINNET) "ZQ" to "ZQKEY" else "zqtest2" to "zqtest2"
+    return WalletAddress(
+        index, short + "SampleOnly" + "abcd1234".repeat(5) + index,
+        full + "SampleOnly" + "abcd1234".repeat(160) + index, true,
+    )
+}
 
 private fun sampleState(): QuanticState {
     val now = System.currentTimeMillis() / 1000
