@@ -71,6 +71,19 @@ android {
                 keyPassword = keystoreProperties["keyPassword"] as String? ?: ""
             }
         }
+        // La clave de subida de Google Play (upload key), distinta de la que
+        // firma la app: Play la usa solo para saber que el paquete es nuestro y
+        // lo vuelve a firmar con la de la app. La guarda y la pasa
+        // `scripts/clave-subida-play.ps1`; sin ella fallan solo los armados de
+        // Play, nunca los demás.
+        create("playUpload") {
+            val uploadPassword = System.getenv("ZKAPRIV_PLAY_UPLOAD_PASSWORD")
+            storeFile = System.getenv("ZKAPRIV_PLAY_UPLOAD_KEYSTORE")?.let { file(it) }
+            storeType = "pkcs12"
+            storePassword = uploadPassword
+            keyAlias = "zkapriv-play-upload"
+            keyPassword = uploadPassword
+        }
     }
 
     buildTypes {
@@ -90,6 +103,30 @@ android {
             applicationIdSuffix = ".staging"
             versionNameSuffix = "-staging"
             matchingFallbacks += listOf("release")
+        }
+        if (mainnetBuild) {
+            // El paquete de la mainnet para Google Play: el mismo release, con la
+            // clave de subida en vez de la de la app (Play firma con esa).
+            create("play") {
+                initWith(getByName("release"))
+                signingConfig = signingConfigs.getByName("playUpload")
+                matchingFallbacks += listOf("release")
+            }
+        } else {
+            // La prueba cerrada de Google Play antes del génesis: el id de la
+            // mainnet (com.zoka.zkapriv + ".mainnet") sobre la testnet en vivo,
+            // que tiene mineros y faucet, así los testers usan todo. Su estado
+            // va en otro archivo (`stark-<chain_id>.bin`), así que la versión de
+            // la mainnet que llega encima el día L arranca limpia. Nunca lleva
+            // claves de ensayo: los módulos usan su armado release.
+            create("playPreview") {
+                initWith(getByName("release"))
+                applicationIdSuffix = ".mainnet"
+                versionNameSuffix = "-preview"
+                manifestPlaceholders["appLabel"] = "ZKAPriv Preview"
+                signingConfig = signingConfigs.getByName("playUpload")
+                matchingFallbacks += listOf("release")
+            }
         }
     }
 
@@ -122,6 +159,18 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// La prueba cerrada lleva números de versión propios y chicos (1, 2, 3…), así
+// la versión de la mainnet que sube el día L, con el `versionCode` de siempre,
+// es siempre mayor y Play la acepta como actualización sin tocar el código
+// congelado. Cada subida nueva de la prueba pide el siguiente número:
+// `-Pzkapriv.previewVersionCode=N` (el script lo pasa con -VersionCode).
+val previewVersionCode = (findProperty("zkapriv.previewVersionCode") as String?)?.trim()?.toInt() ?: 1
+androidComponents {
+    onVariants(selector().withBuildType("playPreview")) { variant ->
+        variant.outputs.forEach { it.versionCode.set(previewVersionCode) }
     }
 }
 
