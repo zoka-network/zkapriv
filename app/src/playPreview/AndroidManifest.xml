@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Solo en la prueba cerrada de Google Play («ZKAPriv Preview»: el id de la
+    mainnet sobre la testnet). Sus marcas de dirección anotada en el directorio
+    van con el nombre de esta red, así la versión de la mainnet que llega
+    encima el día L anota las direcciones en la mainnet apenas abre
+    (QuanticVault.META_PUBLISH_SCOPE).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data
+            android:name="com.zoka.zkapriv.publish_scope"
+            android:value="testnet-preview" />
+    </application>
+</manifest>

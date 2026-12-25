@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.zoka.zkapriv.core.preferences.ThemeMode
+import com.zoka.zkapriv.network.nativebridge.ZokaStark
 import com.zoka.zkapriv.network.quantic.ViewKeyScope
 import com.zoka.zkapriv.ui.components.CopyButton
 import com.zoka.zkapriv.ui.components.ErrorText
@@ -133,7 +134,7 @@ internal fun SettingsContent(
             RowDivider()
             SettingRow("zoka.network", { onOpen("https://zoka.network") }, external = true)
             RowDivider()
-            SettingRow("ZokaScan explorer", { onOpen("https://zokascan.cc") }, external = true)
+            SettingRow("ZokaScan explorer", { onOpen(ZokaStark.EXPLORER) }, external = true)
             RowDivider()
             SettingRow("Source code", { onOpen("https://github.com/zoka-network/zkapriv") }, external = true)
             RowDivider()

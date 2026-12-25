@@ -39,11 +39,11 @@ use zoka::checkpoint_authority::{self, SignedCheckpoint, AUTHORITY_GENESIS_ENV};
 use zoka::quantic::{
     stark::{
         protocol::{
-            integrated::{tag_memo, IntegratedAddress},
+            integrated::{tag_memo, zoka_id_input, IntegratedAddress},
             ledger::{conventional_fee, ATOMS},
             light::{LightWallet, Movement},
             scan::ScanPage2,
-            wallet::{Account, Address, ShortAddress, MEMO_BYTES},
+            wallet::{normalize_phrase, Account, Address, ShortAddress, MEMO_BYTES},
         },
         Profile,
     },
@@ -175,8 +175,11 @@ impl Request {
 }
 
 /// La frase de ZSilent: 24 palabras en inglés; su entropía es la semilla.
+/// Se limpia como en el nodo y la web (minúsculas, un espacio entre
+/// palabras): el teclado del teléfono pone en mayúscula la primera.
 fn seed_of(phrase: &str) -> Result<Zeroizing<[u8; 32]>, String> {
-    let mnemonic = Mnemonic::parse_in_normalized(Language::English, phrase.trim())
+    let phrase = normalize_phrase(phrase);
+    let mnemonic = Mnemonic::parse_in_normalized(Language::English, &phrase)
         .map_err(|_| "la frase de recuperacion no es valida".to_string())?;
     let entropy = Zeroizing::new(mnemonic.to_entropy());
     let seed: [u8; 32] = entropy
@@ -393,13 +396,22 @@ fn check_address(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let network = request.profile()?.network;
     let text = request.address.as_deref().ok_or("falta address")?.trim();
-    // Siempre con su forma corta canónica: de ella sale el Zoka ID que la app
-    // muestra para confirmar al destinatario (docs/ZOKA-ID.md del nodo).
+    // Siempre con su forma corta canónica. El Zoka ID que la app muestra para
+    // confirmar al destinatario sale de `zoka_id_input`: en la testnet es la
+    // corta; en la mainnet, la dirección pública entera, código incluido
+    // (docs/ZOKA-ID.md del nodo).
+    let id_input = zoka_id_input(text, network);
     if let Ok(address) = Address::decode(text, network) {
-        return Ok(json!({ "valid": true, "kind": "full", "short": address.short().map_err(err)? }).to_string());
+        return Ok(json!({
+            "valid": true,
+            "kind": "full",
+            "short": address.short().map_err(err)?,
+            "zoka_id_input": id_input,
+        })
+        .to_string());
     }
     if let Ok(short) = ShortAddress::decode(text, network) {
-        return Ok(json!({ "valid": true, "kind": "short", "short": short.encode() }).to_string());
+        return Ok(json!({ "valid": true, "kind": "short", "short": short.encode(), "zoka_id_input": id_input }).to_string());
     }
     if let Ok(integrated) = IntegratedAddress::decode(text, network) {
         // La de un exchange: su corta y el código de cliente, que el pago
@@ -410,6 +422,7 @@ fn check_address(json: &str) -> Result<String, String> {
             "kind": "integrated",
             "short": integrated.short.encode(),
             "tag": integrated.tag.to_string(),
+            "zoka_id_input": id_input,
         })
         .to_string());
     }
@@ -790,7 +803,9 @@ fn publish(json: &str) -> Result<String, String> {
     let route = request.route()?;
     let published = runtime()?.block_on(async {
         let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
-        let published = stark_mobile::publish(&mut client, &account.address()).await;
+        // Una vez por semana también: si la semilla ya la tiene, alcanza con
+        // preguntar (cuenta como uso); el sello se calcula solo si no la tiene.
+        let published = stark_mobile::keep_published(&mut client, &account.address()).await;
         client.close().await;
         published
     });
@@ -897,6 +912,32 @@ mod tests {
         .unwrap();
         assert_eq!(full["kind"], "full");
         assert_eq!(full["short"], info["short"]);
+        // En la testnet el Zoka ID sale de la corta, como siempre.
+        assert_eq!(checked["zoka_id_input"], info["short"]);
+        assert_eq!(full["zoka_id_input"], info["short"]);
+    }
+
+    /// Los vectores fijos de la mainnet (`zoka-pq-pool`, integrated.rs): una
+    /// sola dirección pública ZQ de 63 caracteres, con el código adentro. El
+    /// Zoka ID se calcula sobre la dirección entera, código incluido.
+    #[test]
+    fn a_mainnet_address_keeps_its_customer_code_in_the_zoka_id() {
+        let plain = "ZQ2ywrjCmqnKp8qSKRny1NtswTYki31scU9nqPJCKZuvzHvpP4AHbwYzSNheS9c";
+        let tagged = "ZQ2ywrjCmqnKp8qSKRny1NtswTYki31scU9nqPJCKZuvzHvpP4AHbwYzX6arr8v";
+        let check = |address: &str, network: &str| -> Value {
+            serde_json::from_str(&check_address(&json!({"address": address, "network": network}).to_string()).unwrap())
+                .unwrap()
+        };
+        let own = check(plain, "mainnet");
+        assert_eq!(own["kind"], "short");
+        assert_eq!(own["zoka_id_input"], plain);
+        let deposit = check(tagged, "mainnet");
+        assert_eq!(
+            deposit,
+            json!({"valid": true, "kind": "integrated", "short": plain, "tag": "42", "zoka_id_input": tagged})
+        );
+        // Una app de la testnet no la acepta.
+        assert_eq!(check(plain, "testnet")["valid"], false);
     }
 
     /// El vector fijo del nodo (`zoka-pq-pool`, integrated.rs): la corta de
@@ -907,7 +948,10 @@ mod tests {
         let integrated = "zqtesti23jYjdoHfKWvz5DDUPwYYXACN7eAWX8qdEVQRw5uAGAeCskj7rGtZtrKFb16E2";
         let checked: Value =
             serde_json::from_str(&check_address(&json!({ "address": integrated }).to_string()).unwrap()).unwrap();
-        assert_eq!(checked, json!({"valid": true, "kind": "integrated", "short": short, "tag": "42"}));
+        assert_eq!(
+            checked,
+            json!({"valid": true, "kind": "integrated", "short": short, "tag": "42", "zoka_id_input": short})
+        );
         let other: Value = serde_json::from_str(
             &check_address(&json!({ "address": integrated.replace("zqtesti2", "zqi2") }).to_string()).unwrap(),
         )
