@@ -264,6 +264,7 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
                         scanned = scanned,
                         onScan = { nav.navigate("scan") },
                         onDone = { selectTab("home") },
+                        onScannedHandled = { scanned = null },
                     )
                 }
                 composable("scan") {

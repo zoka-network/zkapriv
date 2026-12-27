@@ -118,6 +118,9 @@ internal data class SendFormState(
         get() = kind != null && (amountAtoms ?: 0) > 0 && enough && memoBytes <= memoLimit && !pending
 }
 
+internal fun shouldApplyIncomingPayment(step: SendStep, confirming: Boolean, idle: Boolean): Boolean =
+    step == SendStep.Form && !confirming && idle
+
 @Composable
 fun SendScreen(
     vm: WalletViewModel,
@@ -125,6 +128,7 @@ fun SendScreen(
     onScan: () -> Unit,
     onDone: () -> Unit,
     onBack: (() -> Unit)? = null,
+    onScannedHandled: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
     val sending by vm.sendState.collectAsState()
@@ -151,9 +155,14 @@ fun SendScreen(
 
     LaunchedEffect(scanned) {
         if (scanned != null) {
-            val (address, amount) = parsePaymentText(scanned)
-            to = address
-            if (amount != null) amountText = QuanticWallet.linkAmountToInput(amount)
+            // Never overwrite a payment under review, PIN confirmation or in
+            // flight (bug bounty ZB-1DNRVV, 26/12/2026).
+            if (shouldApplyIncomingPayment(step, confirming, idle)) {
+                val (address, amount) = parsePaymentText(scanned)
+                to = address
+                if (amount != null) amountText = QuanticWallet.linkAmountToInput(amount)
+            }
+            onScannedHandled()
         }
     }
 
