@@ -199,6 +199,21 @@ fn state_key(seed: &[u8; 32], network: u8) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(hasher.finalize().into())
 }
 
+fn seal_state(seed: &[u8; 32], network: u8, plain: &[u8]) -> Result<Vec<u8>, String> {
+    let key = state_key(seed, network);
+    let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
+    let mut nonce = [0u8; 12];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let sealed = cipher
+        .encrypt(Nonce::from_slice(&nonce), plain)
+        .map_err(|_| "no se pudo cifrar el estado")?;
+    let mut bytes = Vec::with_capacity(STATE_MAGIC.len() + 12 + sealed.len());
+    bytes.extend_from_slice(STATE_MAGIC);
+    bytes.extend_from_slice(&nonce);
+    bytes.extend_from_slice(&sealed);
+    Ok(bytes)
+}
+
 fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<LightWallet, String> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -207,15 +222,17 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
         }
         Err(e) => return Err(err(e)),
     };
-    let Some(body) = bytes
-        .strip_prefix(STATE_MAGIC.as_slice())
-        .filter(|body| body.len() > 12)
-    else {
-        if bytes.starts_with(b"ZKLW") {
+    let Some(body) = bytes.strip_prefix(STATE_MAGIC.as_slice()) else {
+        // Only the known legacy envelope header (ZKLW2) may be discarded and
+        // re-read; truncated current or future headers must never be wiped.
+        if bytes.starts_with(b"ZKLW2\0") {
             return LightWallet::new(profile.network, birth.max(1)).map_err(err);
         }
         return Err("el estado guardado no es de ZKAPriv".into());
     };
+    if body.len() <= 12 {
+        return Err("saved wallet state is truncated or damaged".into());
+    }
     let key = state_key(seed, profile.network);
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
     let plain = Zeroizing::new(
@@ -223,10 +240,18 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
             .decrypt(Nonce::from_slice(&body[..12]), &body[12..])
             .map_err(|_| "el estado guardado es de otra billetera o esta dañado")?,
     );
-    // Descifra pero no se lee: lo guardó otra versión (el byte de formato de
-    // la billetera liviana). Es un caché de la cadena: se vuelve a leer.
-    let Ok(wallet) = LightWallet::decode(&plain) else {
-        return LightWallet::new(profile.network, birth.max(1)).map_err(err);
+    let wallet = match LightWallet::decode(&plain) {
+        Ok(wallet) => wallet,
+        Err(_) if LightWallet::older_format(&plain) => {
+            // Known older LightWallet format (1..=3): safe to re-read from chain.
+            return LightWallet::new(profile.network, birth.max(1)).map_err(err);
+        }
+        Err(_) => {
+            return Err(
+                "saved wallet state could not be decoded; refusing to reset it because a payment may be pending"
+                    .into(),
+            );
+        }
     };
     if wallet.network() != profile.network {
         return Err("el estado guardado es de otra red".into());
@@ -234,26 +259,19 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
     Ok(wallet)
 }
 
-/// Escribe en un temporal y lo renombra: un corte a mitad no deja un estado
-/// roto.
+/// Write to a temporary file, sync it to storage, and rename over the target
+/// so a crash midway never leaves a damaged state file.
 fn save(path: &Path, seed: &[u8; 32], wallet: &LightWallet) -> Result<(), String> {
     let plain = Zeroizing::new(wallet.encode().map_err(err)?);
-    let key = state_key(seed, wallet.network());
-    let cipher = ChaCha20Poly1305::new(Key::from_slice(key.as_ref()));
-    let mut nonce = [0u8; 12];
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
-    let sealed = cipher
-        .encrypt(Nonce::from_slice(&nonce), plain.as_slice())
-        .map_err(|_| "no se pudo cifrar el estado")?;
-    let mut bytes = Vec::with_capacity(STATE_MAGIC.len() + 12 + sealed.len());
-    bytes.extend_from_slice(STATE_MAGIC);
-    bytes.extend_from_slice(&nonce);
-    bytes.extend_from_slice(&sealed);
+    let bytes = seal_state(seed, wallet.network(), plain.as_slice())?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(err)?;
     }
     let temporary = path.with_extension("tmp");
-    fs::write(&temporary, &bytes).map_err(err)?;
+    let mut file = fs::File::create(&temporary).map_err(err)?;
+    std::io::Write::write_all(&mut file, &bytes).map_err(err)?;
+    file.sync_all().map_err(err)?;
+    drop(file);
     fs::rename(&temporary, path).map_err(err)
 }
 
@@ -962,20 +980,72 @@ mod tests {
 
     #[test]
     fn the_state_is_sealed_with_the_seed() {
-        let dir = std::env::temp_dir().join(format!("zkapriv-stark-{}", std::process::id()));
+        let dir = temp_dir("stark-state");
         let path = dir.join("state.bin");
         let wallet = LightWallet::new(Profile::TESTNET.network, 7).unwrap();
         save(&path, &[1; 32], &wallet).unwrap();
+        assert!(!path.with_extension("tmp").exists(), "durable save leaves no temp file");
         let back = load(&path, &[1; 32], Profile::TESTNET, 1).unwrap();
         assert_eq!(back.next(), 1);
         assert!(load(&path, &[2; 32], Profile::TESTNET, 1).is_err(), "another seed opens nothing");
         let fresh = load(&dir.join("missing.bin"), &[1; 32], Profile::TESTNET, 9).unwrap();
         assert_eq!(fresh.height(), 0);
         // A state of an older format is a stale cache: the wallet reads again.
-        fs::write(dir.join("old.bin"), b"ZKLW2 older bytes of another layout").unwrap();
+        fs::write(dir.join("old.bin"), b"ZKLW2\0older bytes of another layout").unwrap();
         assert_eq!(load(&dir.join("old.bin"), &[1; 32], Profile::TESTNET, 1).unwrap().height(), 0);
         fs::write(dir.join("junk.bin"), b"not a wallet state at all").unwrap();
         assert!(load(&dir.join("junk.bin"), &[1; 32], Profile::TESTNET, 1).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn corrupted_or_unknown_states_are_refused_while_known_older_formats_reset() {
+        let dir = temp_dir("stark-corrupt");
+        let seed = [3u8; 32];
+
+        // Undecodable plaintext that is not a known older format (1..=3) is refused.
+        for (name, plain) in [
+            ("empty.bin", &[][..]),
+            ("zero.bin", &[0u8, 1, 2][..]),
+            ("bad-v4.bin", &[4u8, 0xff, 0xff][..]),
+            ("bad-v5.bin", &[5u8, 0xff, 0xff][..]),
+            ("future-v99.bin", &[99u8, 1, 2][..]),
+        ] {
+            let path = dir.join(name);
+            let sealed = seal_state(&seed, Profile::TESTNET.network, plain).unwrap();
+            fs::write(&path, &sealed).unwrap();
+            let err = load(&path, &seed, Profile::TESTNET, 1).unwrap_err();
+            assert!(err.contains("refusing to reset"), "{name}: {err}");
+            assert_eq!(fs::read(&path).unwrap(), sealed, "{name} must not be overwritten");
+        }
+
+        // Known older LightWallet formats (1..=3) reset cleanly.
+        for old_format in 1u8..=3u8 {
+            let path = dir.join(format!("older-{old_format}.bin"));
+            let sealed = seal_state(&seed, Profile::TESTNET.network, &[old_format, 9, 8]).unwrap();
+            fs::write(&path, &sealed).unwrap();
+            assert_eq!(load(&path, &seed, Profile::TESTNET, 1).unwrap().height(), 0);
+        }
+
+        // Truncated current header and unknown future header are refused.
+        let truncated = dir.join("truncated.bin");
+        fs::write(&truncated, [STATE_MAGIC.as_slice(), &[1, 2, 3]].concat()).unwrap();
+        assert!(load(&truncated, &seed, Profile::TESTNET, 1).is_err());
+
+        let future_header = dir.join("future-header.bin");
+        fs::write(&future_header, b"ZKLW4\0some future state bytes").unwrap();
+        assert!(load(&future_header, &seed, Profile::TESTNET, 1).is_err());
+
+        // Tampered ciphertext is refused.
+        let tampered = dir.join("tampered.bin");
+        let wallet = LightWallet::new(Profile::TESTNET.network, 1).unwrap();
+        save(&tampered, &seed, &wallet).unwrap();
+        let mut bytes = fs::read(&tampered).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x01;
+        fs::write(&tampered, &bytes).unwrap();
+        assert!(load(&tampered, &seed, Profile::TESTNET, 1).is_err());
+
         let _ = fs::remove_dir_all(dir);
     }
 
