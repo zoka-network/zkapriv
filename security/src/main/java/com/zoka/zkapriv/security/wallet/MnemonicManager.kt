@@ -117,11 +117,8 @@ class MnemonicManager @Inject constructor() {
             .padStart(8, '0').substring(0, checksumBits)
         val actualCs = bits.substring(entBits, entBits + checksumBits)
         if (expectedCs != actualCs) {
-            // Log full debug info to help diagnose the mismatch
-            android.util.Log.w("MnemonicManager",
-                "BIP-39 checksum mismatch: expected=$expectedCs actual=$actualCs " +
-                "words=${words.size} entropyHex=${entropy.joinToString("") { "%02x".format(it) }}"
-            )
+            // Never log entropy or checksum bits from a recovery phrase.
+            android.util.Log.w("MnemonicManager", "BIP-39 checksum mismatch (words=${words.size})")
             // Proceed anyway — if the entropy is wrong the user will see the wrong address
         }
 
