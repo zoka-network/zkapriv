@@ -831,9 +831,7 @@ fn send(json: &str) -> Result<String, String> {
     save(&path, &seed, &wallet)?;
     SEND_PHASE.store(3, Ordering::Relaxed);
     let sent = rt.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route)
-            .await
-            .map_err(|e| (false, e))?;
+        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
         let sent = stark_mobile::submit(&mut client, &tx).await;
         client.close().await;
         // A peer's "rejected" answer proves nothing: an untrusted peer can
