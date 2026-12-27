@@ -71,7 +71,7 @@ import com.zoka.zkapriv.ui.theme.Zk
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private enum class SendStep { Form, Review }
+internal enum class SendStep { Form, Review }
 
 /** El memo viaja cifrado con el pago y tiene este tope. */
 internal const val MAX_MEMO_BYTES = 512
