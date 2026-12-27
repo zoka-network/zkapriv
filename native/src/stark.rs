@@ -672,24 +672,31 @@ fn sync(json: &str) -> Result<String, String> {
     let peers_path = peers_path(&request)?;
     let mut peers = load_peers(peers_path.as_deref(), profile);
     let outcome: Result<(), String> = runtime()?.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
+        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
         stark_mobile::learn_from(&mut client, &mut peers, &seeds).await;
-        for _ in 0..PAGES_PER_CALL {
-            let page = stark_mobile::page(&mut client, wallet.next()).await?;
-            let empty = page.blocks.is_empty();
-            wallet.add_page_for(&accounts, &page).map_err(err)?;
-            if empty || wallet.in_sync() {
-                break;
+        let step: Result<(), String> = async {
+            for _ in 0..PAGES_PER_CALL {
+                let page = stark_mobile::page(&mut client, wallet.next()).await?;
+                let empty = page.blocks.is_empty();
+                wallet.add_page_for(&accounts, &page).map_err(err)?;
+                if empty || wallet.in_sync() {
+                    break;
+                }
+            }
+            // La cadena leída contra el último checkpoint del equipo.
+            match latest_checkpoint(&mut client, profile).await {
+                Ok(Some((height, hash))) => wallet.confirm_checkpoint(height, &hash).map(|_| ()).map_err(err),
+                Ok(None) => Ok(()),
+                Err(reason) => Err(format!("checkpoint: {reason}")),
             }
         }
-        // La cadena leída contra el último checkpoint del equipo.
-        let confirmed = match latest_checkpoint(&mut client, profile).await {
-            Ok(Some((height, hash))) => wallet.confirm_checkpoint(height, &hash).map(|_| ()).map_err(err),
-            Ok(None) => Ok(()),
-            Err(reason) => Err(format!("checkpoint: {reason}")),
-        };
+        .await;
         client.close().await;
-        confirmed
+        match &step {
+            Ok(()) => peers.mark_answered(peer_id),
+            Err(_) => peers.mark_failed(peer_id),
+        }
+        step
     });
     save_peers(peers_path.as_deref(), &peers);
     // Lo leído hasta un error también vale.
@@ -804,9 +811,12 @@ fn send(json: &str) -> Result<String, String> {
     let mut peers = load_peers(peers_path.as_deref(), profile);
     let rt = runtime()?;
     let to = rt.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
+        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
         let to = recipient(&to_text, profile, &mut client).await;
         client.close().await;
+        if to.is_ok() {
+            peers.mark_answered(peer_id);
+        }
         to
     });
     save_peers(peers_path.as_deref(), &peers);
@@ -831,9 +841,14 @@ fn send(json: &str) -> Result<String, String> {
     save(&path, &seed, &wallet)?;
     SEND_PHASE.store(3, Ordering::Relaxed);
     let sent = rt.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
+        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
         let sent = stark_mobile::submit(&mut client, &tx).await;
         client.close().await;
+        match &sent {
+            Ok(_) => peers.mark_answered(peer_id),
+            Err(reason) if !reason.starts_with("STARK peer rejected") => peers.mark_failed(peer_id),
+            Err(_) => {}
+        }
         // A peer's "rejected" answer proves nothing: an untrusted peer can
         // forward the payment and still reject it, so freeing the notes here
         // would let the user pay twice (bug bounty ZB-HXWB19, 26/12/2026).
@@ -869,9 +884,13 @@ fn resolve(json: &str) -> Result<String, String> {
     let mut peers = load_peers(peers_path.as_deref(), profile);
     let route = request.route()?;
     let found = runtime()?.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
+        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
         let found = stark_mobile::resolve(&mut client, &short, profile.network).await;
         client.close().await;
+        match &found {
+            Ok(_) => peers.mark_answered(peer_id),
+            Err(_) => peers.mark_failed(peer_id),
+        }
         found
     });
     save_peers(peers_path.as_deref(), &peers);
@@ -896,11 +915,15 @@ fn publish(json: &str) -> Result<String, String> {
     let mut peers = load_peers(peers_path.as_deref(), profile);
     let route = request.route()?;
     let published = runtime()?.block_on(async {
-        let mut client = stark_mobile::connect_with(&mut peers, &seeds, route).await?;
+        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
         // Una vez por semana también: si la semilla ya la tiene, alcanza con
         // preguntar (cuenta como uso); el sello se calcula solo si no la tiene.
         let published = stark_mobile::keep_published(&mut client, &account.address()).await;
         client.close().await;
+        match &published {
+            Ok(_) => peers.mark_answered(peer_id),
+            Err(_) => peers.mark_failed(peer_id),
+        }
         published
     });
     save_peers(peers_path.as_deref(), &peers);
