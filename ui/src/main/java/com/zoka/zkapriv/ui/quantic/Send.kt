@@ -78,12 +78,21 @@ internal const val MAX_MEMO_BYTES = 512
 
 /** Lo que trae un QR o un enlace: `zoka:<dirección>?amount=<monto>` o la dirección sola. */
 fun parsePaymentText(text: String): Pair<String, String?> {
-    val body = text.trim().removePrefix("zoka:")
-    val address = body.substringBefore('?')
+    val trimmed = text.trim().take(10_000)
+    val body = if (trimmed.startsWith("zoka:", ignoreCase = true)) trimmed.substring(5) else trimmed
+    val address = body.substringBefore('?').removePrefix("//").filterNot { it.isWhitespace() }
     val amount = body.substringAfter('?', "")
         .split('&')
         .firstOrNull { it.startsWith("amount=") }
         ?.removePrefix("amount=")
+        ?.let { raw ->
+            try {
+                java.net.URLDecoder.decode(raw, "UTF-8")
+            } catch (_: IllegalArgumentException) {
+                raw
+            }
+        }
+        ?.takeIf { it.isNotEmpty() }
     return address to amount
 }
 

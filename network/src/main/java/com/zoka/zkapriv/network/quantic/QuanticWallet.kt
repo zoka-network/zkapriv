@@ -266,7 +266,7 @@ class QuanticWallet @Inject constructor(
                 .header("Cache-Control", "no-cache").get().build()
             http.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Checkpoint HTTP ${response.code}" }
-                val checkpoint = response.body?.string() ?: error("Checkpoint vacío")
+                val checkpoint = readBoundedBytes(response, MAX_CHECKPOINT_BYTES).toString(Charsets.UTF_8)
                 reply = ZokaStark.confirmCheckpoint(phrase, vault.stateDir, checkpoint, addressCount)
             }
             // Solo para mostrar: si falla, el saldo ya quedó leído y verificado.
@@ -324,6 +324,11 @@ class QuanticWallet @Inject constructor(
                 }
                 reply = ZokaStark.addPages(phrase, vault.stateDir, pages, vault.birth(), vault.addressCount())
                 _state.update { it.from(reply).copy(loaded = true) }
+                // Bug bounty P-05 (26/12/2026): stop immediately if a server
+                // returns empty or replayed pages instead of spinning 40 rounds.
+                if (!reply.getBoolean("in_sync") && reply.getInt("next") <= next) {
+                    throw IllegalStateException("Scan server made no progress at block $next")
+                }
             }
             reply
         } finally {
@@ -339,7 +344,8 @@ class QuanticWallet @Inject constructor(
         val request = Request.Builder().url("${ZokaStark.API}/status").get().build()
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return null
-            NetworkDisplayStats.from(JSONObject(response.body?.string() ?: return null))
+            val body = readBoundedBytes(response, MAX_STATUS_BYTES).toString(Charsets.UTF_8)
+            NetworkDisplayStats.from(JSONObject(body))
         }
     }.getOrNull()
 
@@ -370,7 +376,7 @@ class QuanticWallet @Inject constructor(
                         if (!type.equals("application/octet-stream", ignoreCase = true)) {
                             throw IllegalStateException("page from $base is $type")
                         }
-                        response.body?.bytes() ?: throw IllegalStateException("Empty answer from $base")
+                        readBoundedBytes(response, MAX_SCAN_BYTES)
                     }
                     if (page != null) return@runInterruptible page
                     busy++
@@ -582,6 +588,29 @@ class QuanticWallet @Inject constructor(
         /** La punta debe estar fresca; la web es la alternativa de lectura. */
         val SCAN_BASES = listOf("${ZokaStark.API}/scan2", "${ZokaStark.EXPLORER}/scan2")
         private const val MAX_ROUNDS = 40
+        private const val MAX_STATUS_BYTES = 256 * 1024
+        private const val MAX_CHECKPOINT_BYTES = 1024 * 1024
+        private const val MAX_SCAN_BYTES = 16 * 1024 * 1024
+
+        /** Reads at most [maxBytes] from an HTTP response so an oversized answer cannot OOM the phone. */
+        internal fun readBoundedBytes(response: okhttp3.Response, maxBytes: Int): ByteArray {
+            val body = response.body ?: throw IllegalStateException("Empty answer")
+            val declared = body.contentLength()
+            if (declared > maxBytes) throw IllegalStateException("Answer too large ($declared bytes)")
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) throw IllegalStateException("Answer too large (over $maxBytes bytes)")
+                    out.write(buffer, 0, read)
+                }
+            }
+            return out.toByteArray()
+        }
         /** Páginas que se bajan a la vez: entra en el cupo de la API (6 por segundo, ráfagas de 24). */
         private const val PARALLEL_PAGES = 3
         /** Veces que se repite una página si la API contesta 429. */
