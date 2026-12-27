@@ -836,8 +836,10 @@ fn send(json: &str) -> Result<String, String> {
             .map_err(|e| (false, e))?;
         let sent = stark_mobile::submit(&mut client, &tx).await;
         client.close().await;
-        // Un rechazo del nodo es seguro: el pago no está en ningún lado.
-        sent.map_err(|e| (e.starts_with("STARK peer rejected"), e))
+        // A peer's "rejected" answer proves nothing: an untrusted peer can
+        // forward the payment and still reject it, so freeing the notes here
+        // would let the user pay twice (bug bounty ZB-HXWB19, 26/12/2026).
+        sent
     });
     save_peers(peers_path.as_deref(), &peers);
     match sent {
@@ -850,17 +852,11 @@ fn send(json: &str) -> Result<String, String> {
             "tag": tag.map(|tag| tag.to_string()),
         })
         .to_string()),
-        Err((refused, reason)) => {
-            if refused {
-                wallet.release();
-                save(&path, &seed, &wallet)?;
-                Err(format!("la red rechazo el pago: {reason}"))
-            } else {
-                // No se sabe si llegó: queda reservado hasta que venza.
-                Err(format!(
-                    "no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}"
-                ))
-            }
+        Err(reason) => {
+            // Keep the reservation until the payment is mined or expires.
+            Err(format!(
+                "no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}"
+            ))
         }
     }
 }

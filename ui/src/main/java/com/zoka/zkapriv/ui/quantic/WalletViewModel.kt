@@ -339,7 +339,7 @@ class WalletViewModel @Inject constructor(
             } catch (e: Exception) {
                 _sendState.value = _sendState.value.copy(running = false,
                     error = when {
-                        state.value.pendingTxid != null -> "The network response was interrupted. Your payment may have been accepted; funds stay reserved until confirmation or expiry."
+                        state.value.pendingTxid != null || e.message.orEmpty().contains("queda reservado", ignoreCase = true) -> "The network response was interrupted. Your payment may have been accepted; funds stay reserved until confirmation or expiry."
                         e.message.orEmpty().contains("direccion", ignoreCase = true) -> "Could not resolve the recipient. Check the address or ask for their ${ZokaStark.FULL_NAME.lowercase()}."
                         else -> "Could not complete the payment. Check your connection and available balance, then try again."
                     })
