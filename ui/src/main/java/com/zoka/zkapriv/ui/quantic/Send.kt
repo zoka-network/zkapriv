@@ -45,8 +45,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.zoka.zkapriv.network.nativebridge.ZokaStark
+import com.zoka.zkapriv.network.quantic.QuanticWallet
 import com.zoka.zkapriv.network.quantic.QuanticWallet.Companion.formatZka
-import com.zoka.zkapriv.network.quantic.QuanticWallet.Companion.parseZka
 import com.zoka.zkapriv.ui.components.CopyableKeyValueRow
 import com.zoka.zkapriv.ui.components.ErrorText
 import com.zoka.zkapriv.ui.components.Eyebrow
@@ -101,6 +101,8 @@ internal data class SendFormState(
     val amountText: String = "",
     /** El monto en átomos, o null si lo escrito no es un monto. */
     val amountAtoms: Long? = null,
+    /** Why [amountText] was rejected, when non-blank and invalid. */
+    val amountError: String? = null,
     /** Ya hay cotización para ese monto. */
     val quoted: Boolean = false,
     val enough: Boolean = false,
@@ -151,7 +153,7 @@ fun SendScreen(
         if (scanned != null) {
             val (address, amount) = parsePaymentText(scanned)
             to = address
-            if (amount != null && parseZka(amount) != null) amountText = amount
+            if (amount != null) amountText = QuanticWallet.linkAmountToInput(amount)
         }
     }
 
@@ -169,7 +171,8 @@ fun SendScreen(
     // un código cambiado cambia el ID. Un motor anterior solo trae la corta.
     val recipientShort = (checked?.optString("zoka_id_input")?.takeIf { it.isNotEmpty() }
         ?: checked?.optString("short"))?.takeIf { it.isNotEmpty() }
-    val amount = parseZka(amountText)
+    val amountResult = if (amountText.isBlank()) null else QuanticWallet.parseZkaResult(amountText)
+    val amount = amountResult?.getOrNull()
     LaunchedEffect(amount, state.height, state.spendableAtoms, state.reservedAtoms) {
         quote = null
         if (amount != null && amount > 0) {
@@ -185,6 +188,7 @@ fun SendScreen(
         short = recipientShort,
         amountText = amountText,
         amountAtoms = amount,
+        amountError = amountResult?.exceptionOrNull()?.message,
         quoted = quote != null,
         enough = quote?.optBoolean("enough") == true,
         feeAtoms = quote?.optLong("fee_atoms") ?: 0L,
@@ -234,11 +238,11 @@ fun SendScreen(
         else -> SendFormContent(
             form,
             onTo = { to = it.trim() },
-            onAmount = { amountText = it.replace(',', '.') },
+            onAmount = { amountText = it },
             onMemo = { memo = it },
             onPaste = { clipboard.getText()?.text?.let { to = parsePaymentText(it).first } },
             onScan = onScan,
-            onMax = { amountText = formatZka(state.maxSendableAtoms).replace(",", "") },
+            onMax = { amountText = QuanticWallet.atomsToInput(state.maxSendableAtoms) },
             onReview = { step = SendStep.Review },
             onBack = onBack,
         )
@@ -371,7 +375,8 @@ internal fun SendFormContent(
                 trailing = { Text(ZokaStark.TICKER, style = Zk.text.mono, color = c.accent, modifier = Modifier.padding(end = 10.dp)) },
             )
             when {
-                form.amountText.isNotBlank() && form.amountAtoms == null -> ErrorText("Up to 6 decimals.")
+                form.amountText.isNotBlank() && form.amountAtoms == null ->
+                    ErrorText(form.amountError ?: "That is not an amount")
                 form.quoted && !form.enough -> ErrorText("That amount exceeds what you can send from your available balance.")
                 form.quoted -> HintText("Fee ${formatZka(form.feeAtoms)} ${ZokaStark.TICKER}")
             }

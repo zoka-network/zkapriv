@@ -556,6 +556,8 @@ class QuanticWallet @Inject constructor(
             (retryAfter?.trim()?.toLongOrNull() ?: 1L).coerceIn(1L, 5L) * 1000L
         private const val TAG = "QuanticWallet"
         const val ATOMS_PER_ZKA = 1_000_000L
+        const val DECIMALS = 6
+        const val MAX_SUPPLY_ATOMS = 23_000_000L * ATOMS_PER_ZKA
 
         /**
          * Cada cuánto una billetera abierta vuelve a anotar sus direcciones
@@ -570,18 +572,92 @@ class QuanticWallet @Inject constructor(
 
         fun formatZka(atoms: Long): String {
             val whole = atoms / ATOMS_PER_ZKA
-            val fraction = (atoms % ATOMS_PER_ZKA).toString().padStart(6, '0')
+            val fraction = (atoms % ATOMS_PER_ZKA).toString().padStart(DECIMALS, '0')
             return String.format(java.util.Locale.US, "%,d.%s", whole, fraction)
         }
 
-        /** "12.5" → átomos; null si no es un monto válido con hasta 6 decimales. */
-        fun parseZka(text: String): Long? {
-            val clean = text.trim().replace(',', '.')
-            if (!Regex("^\\d{1,9}(\\.\\d{0,6})?$").matches(clean)) return null
-            val parts = clean.split(".")
-            val whole = parts[0].toLong()
-            val fraction = parts.getOrNull(1).orEmpty().padEnd(6, '0').ifEmpty { "0" }.toLong()
-            return whole * ATOMS_PER_ZKA + fraction
+        /**
+         * Parse a human-entered amount into atoms, using the same rules as the
+         * web wallet (`src/lib/amount.ts`). A single point or comma acts as the
+         * decimal separator, while spaces, multiple separators, and ambiguous
+         * three-digit fractional parts with a non-zero whole part (such as
+         * `"1,000"` or `"1.000"`) are refused with an actionable message.
+         */
+        fun parseZkaResult(text: String, ticker: String = ZokaStark.TICKER): Result<Long> {
+            val clean = text.trim()
+            if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Enter an amount"))
+            if (clean.any { Character.isWhitespace(it) || Character.isSpaceChar(it) }) {
+                return Result.failure(IllegalArgumentException("Write the amount without spaces or thousands separators"))
+            }
+            if (clean.count { it == '.' || it == ',' } > 1) {
+                return Result.failure(IllegalArgumentException("Use one decimal point or comma, and no thousands separators"))
+            }
+            val match = Regex("^(\\d*)(?:([.,])(\\d*))?$").matchEntire(clean)
+                ?: return Result.failure(IllegalArgumentException("That is not an amount"))
+            val whole = match.groupValues[1]
+            val separator = match.groupValues[2].ifEmpty { "." }
+            val fraction = match.groupValues[3]
+            if (whole.isEmpty() && fraction.isEmpty()) {
+                return Result.failure(IllegalArgumentException("That is not an amount"))
+            }
+            if (fraction.length == 3 && whole.any { it in '1'..'9' }) {
+                return Result.failure(IllegalArgumentException(ambiguousAmountMessage(whole, separator, fraction)))
+            }
+            if (fraction.length > DECIMALS) {
+                return Result.failure(IllegalArgumentException("$ticker has $DECIMALS decimals at most"))
+            }
+            val wholeBig = whole.ifEmpty { "0" }.toBigInteger()
+            val fractionBig = fraction.padEnd(DECIMALS, '0').ifEmpty { "0" }.toBigInteger()
+            val atoms = wholeBig * ATOMS_PER_ZKA.toBigInteger() + fractionBig
+            if (atoms <= java.math.BigInteger.ZERO) {
+                return Result.failure(IllegalArgumentException("The amount must be more than zero"))
+            }
+            if (atoms > MAX_SUPPLY_ATOMS.toBigInteger()) {
+                return Result.failure(IllegalArgumentException("That is more $ticker than will ever exist"))
+            }
+            return Result.success(atoms.toLong())
         }
+
+        private fun ambiguousAmountMessage(whole: String, separator: String, fraction: String): String {
+            val units = whole.toBigInteger().toString()
+            val cut = fraction.trimEnd('0')
+            val decimals = when {
+                cut.isEmpty() -> units
+                cut.length < 3 -> "$units$separator$cut"
+                else -> "$units$separator${fraction}0"
+            }
+            return "Write it without a thousands separator: $units$fraction. If you meant decimals, write $decimals"
+        }
+
+        /** Atoms back as plain input text that [parseZkaResult] reads unambiguously. */
+        fun atomsToInput(atoms: Long): String {
+            val whole = atoms / ATOMS_PER_ZKA
+            val fraction = (atoms % ATOMS_PER_ZKA).toString().padStart(DECIMALS, '0').trimEnd('0')
+            val text = if (fraction.isEmpty()) whole.toString() else "$whole.$fraction"
+            return if (Regex("^[1-9]\\d*\\.\\d{3}$").matches(text)) "${text}0" else text
+        }
+
+        /**
+         * Normalize a `zoka:` URI amount for the input field. Links are machine-
+         * written with a decimal point and no thousands separator, so `"1.234"`
+         * means one and a fraction and becomes `"1.2340"`. Invalid text stays
+         * intact for [parseZkaResult] to explain.
+         */
+        fun linkAmountToInput(amount: String): String {
+            val match = Regex("^(\\d*)(?:\\.(\\d*))?$").matchEntire(amount.trim()) ?: return amount
+            val whole = match.groupValues[1]
+            val fraction = match.groupValues[2]
+            if ((whole.isEmpty() && fraction.isEmpty()) || fraction.length > DECIMALS) return amount
+            val atoms = whole.ifEmpty { "0" }.toBigInteger() * ATOMS_PER_ZKA.toBigInteger() +
+                fraction.padEnd(DECIMALS, '0').ifEmpty { "0" }.toBigInteger()
+            return if (atoms > java.math.BigInteger.ZERO && atoms <= MAX_SUPPLY_ATOMS.toBigInteger()) {
+                atomsToInput(atoms.toLong())
+            } else {
+                amount
+            }
+        }
+
+        /** "12.5" → átomos; null si no es un monto válido con hasta 6 decimales. */
+        fun parseZka(text: String): Long? = parseZkaResult(text).getOrNull()
     }
 }
