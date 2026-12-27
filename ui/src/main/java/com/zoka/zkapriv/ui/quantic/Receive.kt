@@ -84,6 +84,7 @@ internal fun ColumnScope.ReceivePanel(vm: WalletViewModel) {
     val scope = rememberCoroutineScope()
     val walletId by vm.activeWallet.collectAsState()
     val state by vm.state.collectAsState()
+    val sendState by vm.sendState.collectAsState()
     val loaded by vm.addresses.collectAsState()
     // Ni la elección ni un alta en curso sobreviven al cambio de billetera.
     key(walletId) {
@@ -93,6 +94,10 @@ internal fun ColumnScope.ReceivePanel(vm: WalletViewModel) {
         var selected by rememberSaveable { mutableIntStateOf(0) }
         var adding by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
+        var addedWithHistory by remember { mutableStateOf<Int?>(null) }
+        var rescanning by remember { mutableStateOf(false) }
+        var rescanError by remember { mutableStateOf<String?>(null) }
+        val hasPending = state.pendingTxid != null || sendState.running
         ReceiveBody(
             addresses = addresses,
             selected = selected,
@@ -104,7 +109,14 @@ internal fun ColumnScope.ReceivePanel(vm: WalletViewModel) {
                 error = null
                 scope.launch {
                     vm.addAddress()
-                        .onSuccess { selected = it.index }
+                        .onSuccess { added ->
+                            selected = added.index
+                            val snapshot = vm.state.value
+                            if (snapshot.height > 0 || snapshot.history.isNotEmpty()) {
+                                rescanError = null
+                                addedWithHistory = added.index
+                            }
+                        }
                         .onFailure { error = "Could not add an address. Try again." }
                     adding = false
                 }
@@ -112,6 +124,24 @@ internal fun ColumnScope.ReceivePanel(vm: WalletViewModel) {
             onShare = { text ->
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
                 context.startActivity(Intent.createChooser(send, "Share address"))
+            },
+            addedWithHistory = addedWithHistory,
+            hasPending = hasPending,
+            rescanning = rescanning,
+            rescanError = rescanError,
+            onDismissAdded = {
+                addedWithHistory = null
+                rescanError = null
+            },
+            onRescan = {
+                rescanning = true
+                rescanError = null
+                vm.rescan { result ->
+                    rescanning = false
+                    result
+                        .onSuccess { addedWithHistory = null }
+                        .onFailure { rescanError = it.message ?: "Could not start the rescan. Try again." }
+                }
             },
         )
     }
@@ -144,6 +174,12 @@ internal fun ColumnScope.ReceiveBody(
     onSelect: (Int) -> Unit,
     onAdd: () -> Unit,
     onShare: (String) -> Unit,
+    addedWithHistory: Int? = null,
+    hasPending: Boolean = false,
+    rescanning: Boolean = false,
+    rescanError: String? = null,
+    onDismissAdded: () -> Unit = {},
+    onRescan: () -> Unit = {},
 ) {
     val current = addresses.firstOrNull { it.index == selected } ?: addresses.first()
     // En la mainnet: «Address» (la ZQ…) y «Full key» (la ZQKEY…).
@@ -199,6 +235,17 @@ internal fun ColumnScope.ReceiveBody(
                 onAdd()
             },
             onDismiss = { askNew = false },
+        )
+    }
+
+    addedWithHistory?.let { index ->
+        AddedAddressRescanSheet(
+            index = index,
+            hasPending = hasPending,
+            rescanning = rescanning,
+            error = rescanError,
+            onRescan = onRescan,
+            onDismiss = onDismissAdded,
         )
     }
 }
@@ -294,11 +341,50 @@ private fun NewAddressSheet(extras: Int, onCreate: () -> Unit, onDismiss: () -> 
             style = MaterialTheme.typography.bodyMedium,
             color = Zk.colors.textMuted,
         )
-        HintText("Create it before giving it out: payments to it are found from the next block.")
+        HintText("Create it before giving it out. Older payments sent to it only appear after reading from block 1.")
         ZButton(onCreate, Modifier.fillMaxWidth(), ZButtonVariant.Primary, ZButtonSize.Large) {
             ZButtonText("Create address")
         }
         ZButton(onDismiss, Modifier.fillMaxWidth(), ZButtonVariant.Ghost) { ZButtonText("Cancel") }
+    }
+}
+
+/** Shown after adding an address to a wallet that has already scanned blocks. */
+@Composable
+private fun AddedAddressRescanSheet(
+    index: Int,
+    hasPending: Boolean,
+    rescanning: Boolean,
+    error: String?,
+    onRescan: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ZSheet(onDismiss = { if (!rescanning) onDismiss() }) {
+        Text("Address #$index added", style = MaterialTheme.typography.titleLarge, color = Zk.colors.text)
+        if (hasPending) {
+            Notice(
+                "Older payments sent to this address only appear after reading the chain again from block 1. " +
+                    "Wait until your pending payment is mined or expires before rescanning.",
+                tone = ZkTone.Warn,
+            )
+            ZButton(onDismiss, Modifier.fillMaxWidth(), ZButtonVariant.Primary, ZButtonSize.Large) {
+                ZButtonText("Got it")
+            }
+        } else {
+            Text(
+                "Older payments sent to this address before now only appear if you read the chain again from block 1.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Zk.colors.textMuted,
+            )
+            HintText("New payments sent after this block are found automatically.")
+            error?.let { Notice(it, tone = ZkTone.Err) }
+            ZButton(onRescan, Modifier.fillMaxWidth(), ZButtonVariant.Primary, ZButtonSize.Large, enabled = !rescanning) {
+                ZButtonText(if (rescanning) "Starting…" else "Rescan from block 1")
+            }
+            ZButton(onDismiss, Modifier.fillMaxWidth(), ZButtonVariant.Ghost, enabled = !rescanning) {
+                ZButtonText("Not now")
+            }
+        }
     }
 }
 

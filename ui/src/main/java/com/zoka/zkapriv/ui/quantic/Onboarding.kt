@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -99,6 +102,7 @@ import com.zoka.zkapriv.ui.components.ZButtonSize
 import com.zoka.zkapriv.ui.components.ZButtonText
 import com.zoka.zkapriv.ui.components.ZButtonVariant
 import com.zoka.zkapriv.ui.components.ZChip
+import com.zoka.zkapriv.ui.components.ZLabel
 import com.zoka.zkapriv.ui.components.ZkTone
 import com.zoka.zkapriv.ui.components.zkCapsule
 import com.zoka.zkapriv.ui.components.zkShake
@@ -346,9 +350,10 @@ fun VerifyPhraseScreen(words: List<String>, onBack: () -> Unit, onVerified: () -
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RestoreScreen(validate: (String) -> Boolean, onBack: () -> Unit, onRestored: (String) -> Unit) {
+fun RestoreScreen(validate: (String) -> Boolean, onBack: () -> Unit, onRestored: (String, Int) -> Unit) {
     var cells by remember { mutableStateOf(List(PhraseEntry.WORDS) { "" }) }
     var focused by remember { mutableIntStateOf(0) }
+    var addressesUsed by rememberSaveable { mutableIntStateOf(1) }
     var error by remember { mutableStateOf<String?>(null) }
     val focusers = remember { List(PhraseEntry.WORDS) { FocusRequester() } }
     val focusManager = LocalFocusManager.current
@@ -383,7 +388,7 @@ fun RestoreScreen(validate: (String) -> Boolean, onBack: () -> Unit, onRestored:
                     ZButton(
                         onClick = {
                             val phrase = PhraseEntry.phrase(cells)
-                            if (validate(phrase)) onRestored(phrase) else error =
+                            if (validate(phrase)) onRestored(phrase, addressesUsed) else error =
                                 "These 24 words do not form a valid phrase. Check their order."
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -442,7 +447,57 @@ fun RestoreScreen(validate: (String) -> Boolean, onBack: () -> Unit, onRestored:
                 }
             }
         }
+        AddressesUsedPanel(addressesUsed) { addressesUsed = it }
         HintText("The wallet reads the chain from its first block, so the first sync takes a little longer.")
+    }
+}
+
+/** Stepper for how many receive addresses (1..8) to scan during restore. */
+@Composable
+private fun AddressesUsedPanel(count: Int, onChange: (Int) -> Unit) {
+    Panel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp), gap = 8.dp) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ZLabel("Addresses used", Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CountStepButton("−", "Decrease addresses used", enabled = count > 1) {
+                    onChange((count - 1).coerceAtLeast(1))
+                }
+                Text(
+                    count.toString(),
+                    style = Zk.text.monoLarge,
+                    color = Zk.colors.text,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(min = 28.dp),
+                )
+                CountStepButton("+", "Increase addresses used", enabled = count < QuanticVault.MAX_ADDRESSES) {
+                    onChange((count + 1).coerceAtMost(QuanticVault.MAX_ADDRESSES))
+                }
+            }
+        }
+        HintText("Extra receive addresses (1 to ${QuanticVault.MAX_ADDRESSES}) are scanned from block 1. Leave 1 if you only used the main address.")
+    }
+}
+
+@Composable
+private fun CountStepButton(symbol: String, description: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .alpha(if (enabled) 1f else 0.38f)
+            .zkCapsule()
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(symbol, style = Zk.text.monoLarge, color = Zk.colors.text, maxLines = 1)
     }
 }
 

@@ -109,7 +109,7 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
                         "welcome" -> WelcomeScreen({ selected = "backup" }, { selected = "restore" })
                         "backup" -> BackupPhraseScreen(words, back) { selected = "verify" }
                         "verify" -> VerifyPhraseScreen(words, back) { selected = "pin" }
-                        "restore" -> RestoreScreen({ it == words.joinToString(" ") }, back) { selected = "pin" }
+                        "restore" -> RestoreScreen({ it == words.joinToString(" ") }, back) { _, _ -> selected = "pin" }
                         "pin" -> PinSetupScreen(back, { selected = "biometric" }, steps = 3)
                         "biometric" -> BiometricOfferContent(null, back, back)
                         "lock" -> LockContent(pinCheck, { 0L }, back, {}, { selected = "reset" })

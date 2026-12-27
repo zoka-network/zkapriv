@@ -128,8 +128,8 @@ class QuanticWallet @Inject constructor(
         runCatching { ZokaStark.walletInfo(phrase) }.isSuccess
 
     /** Guarda la frase. Una billetera restaurada lee desde el bloque 1. */
-    fun store(phrase: String) {
-        vault.storePhrase(phrase, birth = 1)
+    fun store(phrase: String, addressesUsed: Int = 1) {
+        vault.storePhrase(phrase, birth = 1, addressCount = addressesUsed)
         info = null
         _state.value = QuanticState()
     }
@@ -157,9 +157,9 @@ class QuanticWallet @Inject constructor(
      * Agrega una billetera nueva o restaurada y pasa a ella. Lee desde el
      * bloque 1, como la primera.
      */
-    suspend fun addWallet(name: String, phrase: String) = withContext(Dispatchers.IO) {
+    suspend fun addWallet(name: String, phrase: String, addressesUsed: Int = 1) = withContext(Dispatchers.IO) {
         busy.withLock {
-            val id = vault.addWallet(name, phrase, birth = 1)
+            val id = vault.addWallet(name, phrase, birth = 1, addressCount = addressesUsed)
             vault.selectWallet(id)
             info = null
             _state.value = QuanticState()
@@ -208,10 +208,14 @@ class QuanticWallet @Inject constructor(
     }
 
     private fun reloadStatus() {
-        runCatching { ZokaStark.status(phrase(), vault.stateDir, vault.birth()) }
+        runCatching { ZokaStark.status(phrase(), vault.stateDir, vault.birth(), vault.addressCount()) }
             .onSuccess { reply -> _state.update { it.from(reply).copy(loaded = true,
                 torEnabled = vault.torMode, addressPublished = vault.addressPublished) } }
-            .onFailure { _state.update { it.copy(error = "Could not read the wallet state") } }
+            .onFailure {
+                _state.update {
+                    it.copy(error = "Could not read the wallet state. Do not clear it while a payment may be pending.")
+                }
+            }
     }
 
     /** Lee la cadena hasta la punta. */
@@ -252,7 +256,8 @@ class QuanticWallet @Inject constructor(
 
     private suspend fun syncHttpsThenP2p(): Pair<JSONObject, String> {
         val phrase = phrase()
-        var reply = ZokaStark.status(phrase, vault.stateDir, vault.birth())
+        val addressCount = vault.addressCount()
+        var reply = ZokaStark.status(phrase, vault.stateDir, vault.birth(), addressCount)
         return try {
             reply = readPagesHttps(phrase, reply) ?: return syncP2p(tor = true)
             currentCoroutineContext().ensureActive()
@@ -262,7 +267,7 @@ class QuanticWallet @Inject constructor(
             http.newCall(request).execute().use { response ->
                 check(response.isSuccessful) { "Checkpoint HTTP ${response.code}" }
                 val checkpoint = response.body?.string() ?: error("Checkpoint vacío")
-                reply = ZokaStark.confirmCheckpoint(phrase, vault.stateDir, checkpoint)
+                reply = ZokaStark.confirmCheckpoint(phrase, vault.stateDir, checkpoint, addressCount)
             }
             // Solo para mostrar: si falla, el saldo ya quedó leído y verificado.
             networkDisplayStats()?.let { stats ->
@@ -317,7 +322,7 @@ class QuanticWallet @Inject constructor(
                 ahead = ScanPlan.following(starts, tip)?.let { following ->
                     Prefetch(following, async { runCatching { fetchPages(following) } })
                 }
-                reply = ZokaStark.addPages(phrase, vault.stateDir, pages, vault.birth())
+                reply = ZokaStark.addPages(phrase, vault.stateDir, pages, vault.birth(), vault.addressCount())
                 _state.update { it.from(reply).copy(loaded = true) }
             }
             reply
@@ -384,12 +389,13 @@ class QuanticWallet @Inject constructor(
     private suspend fun syncP2p(tor: Boolean): Pair<JSONObject, String> {
         val proxy = if (tor) ensureTor() else null
         val phrase = phrase()
-        var reply = ZokaStark.sync(phrase, vault.stateDir, proxy, vault.birth())
+        val addressCount = vault.addressCount()
+        var reply = ZokaStark.sync(phrase, vault.stateDir, proxy, vault.birth(), addressCount)
         var rounds = 0
         while (!reply.getBoolean("in_sync") && rounds++ < MAX_ROUNDS) {
             currentCoroutineContext().ensureActive()
             _state.update { it.from(reply).copy(loaded = true) }
-            reply = ZokaStark.sync(phrase, vault.stateDir, proxy, vault.birth())
+            reply = ZokaStark.sync(phrase, vault.stateDir, proxy, vault.birth(), addressCount)
         }
         return reply to if (tor) "tor" else "p2p"
     }
@@ -406,7 +412,7 @@ class QuanticWallet @Inject constructor(
 
     /** `enough`, `fee_atoms`, `max_sendable_atoms` y, si no alcanza, `reason`. */
     suspend fun quote(amountAtoms: Long): JSONObject = withContext(Dispatchers.IO) {
-        ZokaStark.quote(phrase(), vault.stateDir, amountAtoms)
+        ZokaStark.quote(phrase(), vault.stateDir, amountAtoms, vault.addressCount())
     }
 
     fun checkAddress(text: String): JSONObject = ZokaStark.checkAddress(text)
@@ -439,8 +445,12 @@ class QuanticWallet @Inject constructor(
     suspend fun addresses(): List<WalletAddress> = withContext(Dispatchers.IO) {
         busy.withLock {
             val id = vault.activeId()
-            val list = ZokaStark.addresses(phrase(), vault.stateDir, vault.birth()).getJSONArray("addresses")
+            val list = ZokaStark.addresses(phrase(), vault.stateDir, vault.birth(), vault.addressCount(id))
+                .getJSONArray("addresses")
             (0 until list.length()).map { list.getJSONObject(it).toAddress(id) }.also { addresses ->
+                if (addresses.size > vault.addressCount(id)) {
+                    vault.setAddressCount(id, addresses.size)
+                }
                 // Solo la principal, nunca la dirección extra seleccionada en Receive.
                 addresses.firstOrNull { it.index == 0 }?.let { vault.rememberPublicAccount(id, it.short) }
             }
@@ -454,7 +464,33 @@ class QuanticWallet @Inject constructor(
     suspend fun addAddress(): WalletAddress = withContext(Dispatchers.IO) {
         busy.withLock {
             val id = vault.activeId()
-            ZokaStark.addAddress(phrase(), vault.stateDir, vault.birth()).toAddress(id)
+            val added = ZokaStark.addAddress(phrase(), vault.stateDir, vault.birth(), vault.addressCount(id))
+                .toAddress(id)
+            if (added.index + 1 > vault.addressCount(id)) {
+                vault.setAddressCount(id, added.index + 1)
+            }
+            added
+        }
+    }
+
+    /**
+     * Reset the cached scan state to block 1 while keeping every address.
+     * Refused when a payment is pending (checked here and in Rust).
+     */
+    suspend fun rescan() = withContext(Dispatchers.IO) {
+        busy.withLock {
+            check(_state.value.pendingTxid == null) { "Cannot rescan while a payment is pending" }
+            val id = vault.activeId()
+            val reply = ZokaStark.rescan(phrase(), vault.stateDir, vault.addressCount(id))
+            vault.setBirth(id, 1)
+            _state.update {
+                it.from(reply).copy(
+                    loaded = true,
+                    source = null,
+                    lastSyncMillis = 0L,
+                    error = null,
+                )
+            }
         }
     }
 

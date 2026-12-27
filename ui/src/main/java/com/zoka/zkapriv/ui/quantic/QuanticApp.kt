@@ -153,8 +153,8 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
                     })
                 }
                 composable("restore") {
-                    RestoreScreen(vm::validPhrase, onBack = { nav.popBackStack() }, onRestored = { phrase ->
-                        vm.useRestoredPhrase(phrase)
+                    RestoreScreen(vm::validPhrase, onBack = { nav.popBackStack() }, onRestored = { phrase, addressesUsed ->
+                        vm.useRestoredPhrase(phrase, addressesUsed)
                         vm.commitPhrase()
                         nav.navigate("pin") { popUpTo("welcome") }
                     })
@@ -238,8 +238,8 @@ fun QuanticApp(vm: WalletViewModel, locked: Boolean, onUnlocked: () -> Unit,
                     VerifyPhraseScreen(words, onBack = { nav.popBackStack() }, onVerified = { nav.navigate("wallets/name") })
                 }
                 composable("wallets/restore") {
-                    RestoreScreen(vm::validPhrase, onBack = { nav.popBackStack() }, onRestored = { phrase ->
-                        vm.useRestoredPhrase(phrase)
+                    RestoreScreen(vm::validPhrase, onBack = { nav.popBackStack() }, onRestored = { phrase, addressesUsed ->
+                        vm.useRestoredPhrase(phrase, addressesUsed)
                         nav.navigate("wallets/name")
                     })
                 }

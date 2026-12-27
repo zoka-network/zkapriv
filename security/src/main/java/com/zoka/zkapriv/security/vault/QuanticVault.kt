@@ -96,7 +96,7 @@ class QuanticVault @Inject constructor(
      * Agrega una billetera (nueva o restaurada) sin tocar el PIN ni las demás.
      * Devuelve su id; no la activa.
      */
-    fun addWallet(name: String, phrase: String, birth: Int): String {
+    fun addWallet(name: String, phrase: String, birth: Int, addressCount: Int = 1): String {
         val normalized = normalize(phrase)
         val all = ids()
         require(all.none { prefs.getString(key(KEY_PHRASE, it), null) == normalized }) {
@@ -109,6 +109,7 @@ class QuanticVault @Inject constructor(
         prefs.edit()
             .putString(key(KEY_PHRASE, id), normalized)
             .putInt(key(KEY_BIRTH, id), birth)
+            .putInt(key(KEY_ADDRESS_COUNT, id), addressCount.coerceIn(1, MAX_ADDRESSES))
             .putBoolean(publishedKey(id), false)
             .putString("$KEY_NAME.$id", name.trim().ifEmpty { "Wallet ${all.size + 1}" })
             .putString(KEY_WALLETS, (all + id).joinToString(","))
@@ -136,6 +137,7 @@ class QuanticVault @Inject constructor(
         prefs.edit()
             .remove(key(KEY_PHRASE, id))
             .remove(key(KEY_BIRTH, id))
+            .remove(key(KEY_ADDRESS_COUNT, id))
             .remove(publishedKey(id))
             .remove(key(KEY_PUBLIC_ACCOUNT, id))
             .apply { (1..MAX_EXTRA_ADDRESSES).forEach { remove(extraKey(id, it)) } }
@@ -159,10 +161,11 @@ class QuanticVault @Inject constructor(
      * Guarda la frase de la primera billetera, nueva o restaurada en el alta
      * (todavía sin PIN). Las siguientes entran con [addWallet].
      */
-    fun storePhrase(phrase: String, birth: Int) {
+    fun storePhrase(phrase: String, birth: Int, addressCount: Int = 1) {
         prefs.edit()
             .putString(KEY_PHRASE, normalize(phrase))
             .putInt(KEY_BIRTH, birth)
+            .putInt(key(KEY_ADDRESS_COUNT, MAIN), addressCount.coerceIn(1, MAX_ADDRESSES))
             .putBoolean(KEY_READY, false)
             .putBoolean(publishedKey(MAIN), false)
             .remove(KEY_PUBLIC_ACCOUNT)
@@ -175,6 +178,20 @@ class QuanticVault @Inject constructor(
 
     /** Altura desde la que se abren salidas: la punta al crearla, 1 al restaurar. */
     fun birth(): Int = prefs.getInt(key(KEY_BIRTH, activeId()), 1)
+
+    fun setBirth(id: String, birth: Int) {
+        if (id !in ids()) return
+        prefs.edit().putInt(key(KEY_BIRTH, id), birth.coerceAtLeast(1)).apply()
+    }
+
+    /** Number of receive addresses to keep open if the state is created or rebuilt (1..8). */
+    fun addressCount(id: String = activeId()): Int =
+        prefs.getInt(key(KEY_ADDRESS_COUNT, id), 1).coerceIn(1, MAX_ADDRESSES)
+
+    fun setAddressCount(id: String, count: Int) {
+        if (id !in ids()) return
+        prefs.edit().putInt(key(KEY_ADDRESS_COUNT, id), count.coerceIn(1, MAX_ADDRESSES)).apply()
+    }
 
     private fun normalize(phrase: String) = phrase.trim().split(Regex("\\s+")).joinToString(" ")
 
@@ -329,6 +346,7 @@ class QuanticVault @Inject constructor(
         private const val FILE = "zkapriv_quantic_v2"
         private const val KEY_PHRASE = "phrase"
         private const val KEY_BIRTH = "birth"
+        private const val KEY_ADDRESS_COUNT = "address_count"
         private const val KEY_READY = "ready"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_PIN_HASH = "pin_hash"
@@ -347,6 +365,7 @@ class QuanticVault @Inject constructor(
         const val MAX_NAME = 24
         /** Además de la principal: el motor admite ocho direcciones por billetera. */
         const val MAX_EXTRA_ADDRESSES = 7
+        const val MAX_ADDRESSES = MAX_EXTRA_ADDRESSES + 1
 
         /** Vacío o sin meta-dato: la clave de siempre; si no, la clave con su red. */
         internal fun publishedKeyBase(scope: String?): String =

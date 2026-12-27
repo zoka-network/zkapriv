@@ -41,7 +41,7 @@ use zoka::quantic::{
         protocol::{
             integrated::{tag_memo, zoka_id_input, IntegratedAddress},
             ledger::{conventional_fee, ATOMS},
-            light::{LightWallet, Movement},
+            light::{LightWallet, Movement, MAX_ADDRESSES},
             scan::ScanPage2,
             wallet::{normalize_phrase, Account, Address, ShortAddress, MEMO_BYTES},
         },
@@ -138,6 +138,9 @@ struct Request {
     /// Cuál de las direcciones de la billetera (0, la principal, si no viene).
     #[serde(default)]
     index: u32,
+    /// Minimum receive addresses to open on a fresh, reset, or unread wallet (1..=8).
+    #[serde(default)]
+    addresses: Option<u32>,
 }
 
 fn default_network() -> String {
@@ -171,6 +174,13 @@ impl Request {
     fn state_path(&self) -> Result<PathBuf, String> {
         let dir = self.state_dir.as_deref().ok_or("falta state_dir")?;
         Ok(Path::new(dir).join(format!("stark-{}.bin", self.profile()?.chain_id)))
+    }
+    fn requested_addresses(&self) -> Result<Option<u32>, String> {
+        match self.addresses {
+            None => Ok(None),
+            Some(count) if (1..=MAX_ADDRESSES).contains(&count) => Ok(Some(count)),
+            Some(_) => Err(format!("addresses must be between 1 and {MAX_ADDRESSES}")),
+        }
     }
 }
 
@@ -214,11 +224,40 @@ fn seal_state(seed: &[u8; 32], network: u8, plain: &[u8]) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
+fn new_wallet(profile: Profile, birth: u32, addresses: Option<u32>) -> Result<LightWallet, String> {
+    let mut wallet = LightWallet::new(profile.network, birth.max(1)).map_err(err)?;
+    if let Some(count) = addresses {
+        if !(1..=MAX_ADDRESSES).contains(&count) {
+            return Err(format!("addresses must be between 1 and {MAX_ADDRESSES}"));
+        }
+        if count > wallet.addresses() {
+            wallet.set_addresses(count).map_err(err)?;
+        }
+    }
+    Ok(wallet)
+}
+
+#[cfg(test)]
 fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<LightWallet, String> {
+    load_with(path, seed, profile, birth, None)
+}
+
+fn load_with(
+    path: &Path,
+    seed: &[u8; 32],
+    profile: Profile,
+    birth: u32,
+    addresses: Option<u32>,
+) -> Result<LightWallet, String> {
+    if let Some(count) = addresses {
+        if !(1..=MAX_ADDRESSES).contains(&count) {
+            return Err(format!("addresses must be between 1 and {MAX_ADDRESSES}"));
+        }
+    }
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return LightWallet::new(profile.network, birth.max(1)).map_err(err)
+            return new_wallet(profile, birth, addresses)
         }
         Err(e) => return Err(err(e)),
     };
@@ -226,7 +265,7 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
         // Only the known legacy envelope header (ZKLW2) may be discarded and
         // re-read; truncated current or future headers must never be wiped.
         if bytes.starts_with(b"ZKLW2\0") {
-            return LightWallet::new(profile.network, birth.max(1)).map_err(err);
+            return new_wallet(profile, birth, addresses);
         }
         return Err("el estado guardado no es de ZKAPriv".into());
     };
@@ -240,11 +279,11 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
             .decrypt(Nonce::from_slice(&body[..12]), &body[12..])
             .map_err(|_| "el estado guardado es de otra billetera o esta dañado")?,
     );
-    let wallet = match LightWallet::decode(&plain) {
+    let mut wallet = match LightWallet::decode(&plain) {
         Ok(wallet) => wallet,
         Err(_) if LightWallet::older_format(&plain) => {
             // Known older LightWallet format (1..=3): safe to re-read from chain.
-            return LightWallet::new(profile.network, birth.max(1)).map_err(err);
+            return new_wallet(profile, birth, addresses);
         }
         Err(_) => {
             return Err(
@@ -255,6 +294,13 @@ fn load(path: &Path, seed: &[u8; 32], profile: Profile, birth: u32) -> Result<Li
     };
     if wallet.network() != profile.network {
         return Err("el estado guardado es de otra red".into());
+    }
+    if wallet.height() == 0 {
+        if let Some(count) = addresses {
+            if count > wallet.addresses() {
+                wallet.set_addresses(count).map_err(err)?;
+            }
+        }
     }
     Ok(wallet)
 }
@@ -359,6 +405,7 @@ fn status(wallet: &LightWallet) -> Value {
         "reserved_atoms": balance.reserved_atoms,
         "max_sendable_atoms": balance.max_sendable_atoms,
         "notes": balance.notes,
+        "addresses": wallet.addresses(),
         // Hasta acá lo leído coincide con un checkpoint firmado por el
         // equipo con Ed25519 y ML-DSA-65.
         "verified": balance.verified,
@@ -450,9 +497,16 @@ fn check_address(json: &str) -> Result<String, String> {
 /// Lo guardado, sin red: saldo, historial y desde dónde sigue.
 fn wallet_status(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
-    let wallet = load(&request.state_path()?, &seed, request.profile()?, request.birth.unwrap_or(1))?;
+    let wallet = load_with(
+        &request.state_path()?,
+        &seed,
+        request.profile()?,
+        request.birth.unwrap_or(1),
+        requested,
+    )?;
     Ok(status_with_peers(&wallet, &request)?.to_string())
 }
 
@@ -477,9 +531,10 @@ fn address_json(index: u32, account: &Account) -> Result<Value, String> {
 fn addresses(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
-    let wallet = load(&request.state_path()?, &seed, profile, request.birth.unwrap_or(1))?;
+    let wallet = load_with(&request.state_path()?, &seed, profile, request.birth.unwrap_or(1), requested)?;
     let list = accounts(&seed, profile, &wallet)?
         .iter()
         .enumerate()
@@ -495,25 +550,49 @@ fn addresses(json: &str) -> Result<String, String> {
 fn add_address(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
-    let mut wallet = load(&path, &seed, profile, request.birth.unwrap_or(1))?;
+    let mut wallet = load_with(&path, &seed, profile, request.birth.unwrap_or(1), requested)?;
     let index = wallet.addresses();
     let account = Account::from_seed(&seed, profile.network, index).map_err(err)?;
     wallet.set_addresses(index + 1).map_err(err)?;
     save(&path, &seed, &wallet)?;
-    Ok(address_json(index, &account)?.to_string())
+    let mut reply = address_json(index, &account)?;
+    reply["height"] = json!(wallet.height());
+    reply["pending"] = json!(wallet.pending().is_some());
+    Ok(reply.to_string())
+}
+
+/// Re-read the chain from block 1 while keeping every address created for this
+/// wallet. Refused if the state cannot be loaded or while a payment is pending.
+fn rescan(json: &str) -> Result<String, String> {
+    let request = Request::parse(json)?;
+    let profile = request.profile()?;
+    let requested = request.requested_addresses()?;
+    let _lock = state_lock();
+    let (_, seed) = request.account()?;
+    let path = request.state_path()?;
+    let wallet = load_with(&path, &seed, profile, request.birth.unwrap_or(1), requested)?;
+    if wallet.pending().is_some() {
+        return Err("cannot rescan while a payment is pending".into());
+    }
+    let count = wallet.addresses().max(requested.unwrap_or(1));
+    let fresh = new_wallet(profile, 1, Some(count))?;
+    save(&path, &seed, &fresh)?;
+    Ok(status_with_peers(&fresh, &request)?.to_string())
 }
 
 /// Páginas que la app trajo por HTTPS, en orden desde `next`.
 fn add_pages(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
-    let mut wallet = load(&path, &seed, profile, request.birth.unwrap_or(1))?;
+    let mut wallet = load_with(&path, &seed, profile, request.birth.unwrap_or(1), requested)?;
     let accounts = accounts(&seed, profile, &wallet)?;
     for page in &request.pages_hex {
         let bytes = hex::decode(page).map_err(|_| "pagina en hex invalida")?;
@@ -583,10 +662,11 @@ fn sync(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
     let route = request.route()?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
-    let mut wallet = load(&path, &seed, profile, request.birth.unwrap_or(1))?;
+    let mut wallet = load_with(&path, &seed, profile, request.birth.unwrap_or(1), requested)?;
     let accounts = accounts(&seed, profile, &wallet)?;
     let seeds = stark_mobile::builtin_seeds(profile)?;
     let peers_path = peers_path(&request)?;
@@ -629,10 +709,11 @@ fn confirm_checkpoint(json: &str) -> Result<String, String> {
         serde_json::from_value(request.checkpoint.clone().ok_or("falta checkpoint")?)
             .map_err(|e| format!("checkpoint invalido: {e}"))?;
     let (height, hash) = verify_checkpoint(&checkpoint, profile)?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
-    let mut wallet = load(&path, &seed, profile, request.birth.unwrap_or(1))?;
+    let mut wallet = load_with(&path, &seed, profile, request.birth.unwrap_or(1), requested)?;
     let confirmed = wallet.confirm_checkpoint(height, &hash).map_err(err);
     save(&path, &seed, &wallet)?;
     confirmed?;
@@ -641,9 +722,10 @@ fn confirm_checkpoint(json: &str) -> Result<String, String> {
 
 fn quote(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
+    let requested = request.requested_addresses()?;
     let _lock = state_lock();
     let (_, seed) = request.account()?;
-    let wallet = load(&request.state_path()?, &seed, request.profile()?, 1)?;
+    let wallet = load_with(&request.state_path()?, &seed, request.profile()?, 1, requested)?;
     let amount = request.amount_atoms.ok_or("falta amount_atoms")?;
     let balance = wallet.balance();
     Ok(match wallet.quote(amount) {
@@ -716,7 +798,7 @@ fn send(json: &str) -> Result<String, String> {
     SEND_PHASE.store(1, Ordering::Relaxed);
     let (_, seed) = request.account()?;
     let path = request.state_path()?;
-    let mut wallet = load(&path, &seed, profile, 1)?;
+    let mut wallet = load_with(&path, &seed, profile, 1, request.requested_addresses()?)?;
     let seeds = stark_mobile::builtin_seeds(profile)?;
     let peers_path = peers_path(&request)?;
     let mut peers = load_peers(peers_path.as_deref(), profile);
@@ -864,6 +946,7 @@ jni_json!(Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_resolve0, "la dir
 jni_json!(Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_publish0, "publicar la direccion entro en panico", publish);
 jni_json!(Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_addresses0, "las direcciones entraron en panico", addresses);
 jni_json!(Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_addAddress0, "la direccion nueva entro en panico", add_address);
+jni_json!(Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_rescan0, "la relectura entro en panico", rescan);
 
 /// `{"phrase": "..."}`: 24 palabras nuevas, de la entropía del sistema.
 #[no_mangle]
@@ -1014,7 +1097,7 @@ mod tests {
             let path = dir.join(name);
             let sealed = seal_state(&seed, Profile::TESTNET.network, plain).unwrap();
             fs::write(&path, &sealed).unwrap();
-            let err = load(&path, &seed, Profile::TESTNET, 1).unwrap_err();
+            let err = load(&path, &seed, Profile::TESTNET, 1).err().expect("corrupted state must fail");
             assert!(err.contains("refusing to reset"), "{name}: {err}");
             assert_eq!(fs::read(&path).unwrap(), sealed, "{name} must not be overwritten");
         }
@@ -1072,6 +1155,125 @@ mod tests {
             add_address(&request).unwrap();
         }
         assert!(add_address(&request).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_address_count_is_opened_before_page_one_and_preserved_on_reset() {
+        let dir = temp_dir("restore-addresses");
+        let state_dir = dir.to_str().unwrap();
+        let req_four = json!({
+            "phrase": PHRASE,
+            "network": "testnet",
+            "state_dir": state_dir,
+            "birth": 1,
+            "addresses": 4,
+        })
+        .to_string();
+        let status_before: Value = serde_json::from_str(&wallet_status(&req_four).unwrap()).unwrap();
+        assert_eq!(status_before["addresses"], 4);
+        let list_before: Value = serde_json::from_str(&addresses(&req_four).unwrap()).unwrap();
+        assert_eq!(list_before["addresses"].as_array().unwrap().len(), 4);
+
+        // Out-of-range counts are rejected.
+        for bad in [0u32, MAX_ADDRESSES + 1] {
+            let bad_req = json!({
+                "phrase": PHRASE,
+                "network": "testnet",
+                "state_dir": state_dir,
+                "addresses": bad,
+            })
+            .to_string();
+            assert!(wallet_status(&bad_req).is_err());
+        }
+
+        // Persisted before the first page via add_pages (empty batch).
+        let after_pages: Value = serde_json::from_str(
+            &add_pages(&json!({
+                "phrase": PHRASE,
+                "network": "testnet",
+                "state_dir": state_dir,
+                "birth": 1,
+                "addresses": 4,
+                "pages_hex": [],
+            }).to_string())
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(after_pages["addresses"], 4);
+
+        // Reload without specifying addresses keeps all 4.
+        let reloaded: Value = serde_json::from_str(
+            &addresses(&json!({"phrase": PHRASE, "network": "testnet", "state_dir": state_dir}).to_string()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(reloaded["addresses"].as_array().unwrap().len(), 4);
+
+        // An existing unread (height 0) 1-address wallet grows when restored count is higher.
+        let unread_dir = temp_dir("unread-addresses");
+        let unread_path = unread_dir.join(format!("stark-{}.bin", Profile::TESTNET.chain_id));
+        let seed = seed_of(PHRASE).unwrap();
+        save(&unread_path, &seed, &LightWallet::new(Profile::TESTNET.network, 1).unwrap()).unwrap();
+        let grown = load_with(&unread_path, &seed, Profile::TESTNET, 1, Some(3)).unwrap();
+        assert_eq!(grown.addresses(), 3);
+
+        // Rebuilding from a known older format (format 3 or ZKLW2) preserves the requested count.
+        let older_path = unread_dir.join("older3.bin");
+        fs::write(&older_path, seal_state(&seed, Profile::TESTNET.network, &[3, 1, 2]).unwrap()).unwrap();
+        assert_eq!(load_with(&older_path, &seed, Profile::TESTNET, 1, Some(5)).unwrap().addresses(), 5);
+        let zklw2_path = unread_dir.join("legacy.bin");
+        fs::write(&zklw2_path, b"ZKLW2\0older bytes").unwrap();
+        assert_eq!(load_with(&zklw2_path, &seed, Profile::TESTNET, 1, Some(6)).unwrap().addresses(), 6);
+
+        let _ = fs::remove_dir_all(dir);
+        let _ = fs::remove_dir_all(unread_dir);
+    }
+
+    #[test]
+    fn rescan_keeps_addresses_resets_to_block_one_and_refuses_pending_or_corrupt() {
+        let dir = temp_dir("rescan");
+        let state_dir = dir.to_str().unwrap();
+        let path = dir.join(format!("stark-{}.bin", Profile::TESTNET.chain_id));
+        let seed = seed_of(PHRASE).unwrap();
+
+        // Multi-address wallet starting at birth 500 rescans from block 1 keeping all 3 addresses.
+        let mut initial = LightWallet::new(Profile::TESTNET.network, 500).unwrap();
+        initial.set_addresses(3).unwrap();
+        save(&path, &seed, &initial).unwrap();
+        let req = json!({
+            "phrase": PHRASE,
+            "network": "testnet",
+            "state_dir": state_dir,
+        })
+        .to_string();
+        let reply: Value = serde_json::from_str(&rescan(&req).unwrap()).unwrap();
+        assert_eq!(reply["next"], 1);
+        assert_eq!(reply["addresses"], 3);
+        let reloaded = load(&path, &seed, Profile::TESTNET, 500).unwrap();
+        assert_eq!(reloaded.addresses(), 3);
+        let reloaded_json = serde_json::to_value(&reloaded).unwrap();
+        assert_eq!(reloaded_json["birth"], 1);
+
+        // Rescan refuses when a payment is pending and leaves the file untouched.
+        let mut with_pending_json = reloaded_json;
+        with_pending_json["pending"] = json!([{
+            "txid": vec![7u8; 32],
+            "nullifiers": vec![zoka::quantic::stark::protocol::crypto::Digest::ZERO],
+            "expiry": 999,
+        }]);
+        let with_pending: LightWallet = serde_json::from_value(with_pending_json).unwrap();
+        save(&path, &seed, &with_pending).unwrap();
+        let before = fs::read(&path).unwrap();
+        let pending_err = rescan(&req).unwrap_err();
+        assert!(pending_err.contains("pending"), "{pending_err}");
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        // Rescan refuses when the saved state is corrupted and leaves it untouched.
+        let corrupt = seal_state(&seed, Profile::TESTNET.network, &[5, 0xff, 0xff]).unwrap();
+        fs::write(&path, &corrupt).unwrap();
+        assert!(rescan(&req).is_err());
+        assert_eq!(fs::read(&path).unwrap(), corrupt);
+
         let _ = fs::remove_dir_all(dir);
     }
 

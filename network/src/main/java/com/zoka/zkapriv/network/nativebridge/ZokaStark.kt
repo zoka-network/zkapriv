@@ -104,15 +104,30 @@ object ZokaStark {
         call(base(null).put("address", address), ::checkAddress0)
 
     /** Lo guardado, sin red: saldo, historial y `next`. */
-    fun status(phrase: String, stateDir: String, birth: Int? = null): JSONObject =
-        call(base(phrase, stateDir).apply { birth?.let { put("birth", it) } }, ::status0)
+    fun status(phrase: String, stateDir: String, birth: Int? = null, addresses: Int? = null): JSONObject =
+        call(
+            base(phrase, stateDir).apply {
+                birth?.let { put("birth", it) }
+                addresses?.let { put("addresses", it) }
+            },
+            ::status0,
+        )
 
     /** Páginas `/scan2` traídas por HTTPS, en orden desde `next`. */
-    fun addPages(phrase: String, stateDir: String, pages: List<ByteArray>, birth: Int? = null): JSONObject {
+    fun addPages(
+        phrase: String,
+        stateDir: String,
+        pages: List<ByteArray>,
+        birth: Int? = null,
+        addresses: Int? = null,
+    ): JSONObject {
         val hex = JSONArray()
         pages.forEach { page -> hex.put(encodeScanPage(page)) }
         return call(
-            base(phrase, stateDir).put("pages_hex", hex).apply { birth?.let { put("birth", it) } },
+            base(phrase, stateDir).put("pages_hex", hex).apply {
+                birth?.let { put("birth", it) }
+                addresses?.let { put("addresses", it) }
+            },
             ::addPages0,
         )
     }
@@ -123,8 +138,19 @@ object ZokaStark {
      * pares que conoce (se guardan en `stateDir`) y `peers` dice cuántos
      * conoce la app: las semillas dejan de ser la única puerta.
      */
-    fun sync(phrase: String, stateDir: String, torProxy: String?, birth: Int? = null): JSONObject =
-        call(base(phrase, stateDir, torProxy).apply { birth?.let { put("birth", it) } }, ::sync0)
+    fun sync(
+        phrase: String,
+        stateDir: String,
+        torProxy: String?,
+        birth: Int? = null,
+        addresses: Int? = null,
+    ): JSONObject = call(
+        base(phrase, stateDir, torProxy).apply {
+            birth?.let { put("birth", it) }
+            addresses?.let { put("addresses", it) }
+        },
+        ::sync0,
+    )
 
     /**
      * Confirma lo leído contra un checkpoint traído por HTTPS (el JSON de
@@ -133,12 +159,26 @@ object ZokaStark {
      * ([CheckpointTrust]). Devuelve el estado, con `verified`; si no coincide,
      * la billetera vuelve a empezar y es una [StarkException].
      */
-    fun confirmCheckpoint(phrase: String, stateDir: String, checkpointJson: String): JSONObject =
-        call(base(phrase, stateDir).put("checkpoint", JSONObject(checkpointJson)), ::confirmCheckpoint0)
+    fun confirmCheckpoint(
+        phrase: String,
+        stateDir: String,
+        checkpointJson: String,
+        addresses: Int? = null,
+    ): JSONObject = call(
+        base(phrase, stateDir).put("checkpoint", JSONObject(checkpointJson)).apply {
+            addresses?.let { put("addresses", it) }
+        },
+        ::confirmCheckpoint0,
+    )
 
     /** `enough`, `fee_atoms`, `inputs`, `max_sendable_atoms` (y `reason` si no alcanza). */
-    fun quote(phrase: String, stateDir: String, amountAtoms: Long): JSONObject =
-        call(base(phrase, stateDir).put("amount_atoms", amountAtoms), ::quote0)
+    fun quote(phrase: String, stateDir: String, amountAtoms: Long, addresses: Int? = null): JSONObject =
+        call(
+            base(phrase, stateDir).put("amount_atoms", amountAtoms).apply {
+                addresses?.let { put("addresses", it) }
+            },
+            ::quote0,
+        )
 
     /** Prueba y manda un pago: `txid`, `fee_atoms`, `expiry`, `proving_ms`. Tarda. */
     fun send(
@@ -173,16 +213,38 @@ object ZokaStark {
      * Las direcciones de la billetera (`index`, `address`, `short`), la
      * principal primero.
      */
-    fun addresses(phrase: String, stateDir: String, birth: Int? = null): JSONObject =
-        call(base(phrase, stateDir).apply { birth?.let { put("birth", it) } }, ::addresses0)
+    fun addresses(phrase: String, stateDir: String, birth: Int? = null, addresses: Int? = null): JSONObject =
+        call(
+            base(phrase, stateDir).apply {
+                birth?.let { put("birth", it) }
+                addresses?.let { put("addresses", it) }
+            },
+            ::addresses0,
+        )
 
     /**
      * Una dirección más para dar a otra persona: quienes pagan a dos
      * direcciones no pueden saber que pagaron a la misma billetera. Hasta ocho.
      * Hay que crearla antes de darla: lee los pagos desde el próximo bloque.
      */
-    fun addAddress(phrase: String, stateDir: String, birth: Int? = null): JSONObject =
-        call(base(phrase, stateDir).apply { birth?.let { put("birth", it) } }, ::addAddress0)
+    fun addAddress(phrase: String, stateDir: String, birth: Int? = null, addresses: Int? = null): JSONObject =
+        call(
+            base(phrase, stateDir).apply {
+                birth?.let { put("birth", it) }
+                addresses?.let { put("addresses", it) }
+            },
+            ::addAddress0,
+        )
+
+    /**
+     * Re-read the chain from block 1 while keeping every address created for
+     * this wallet. Refused by the native engine if a payment is pending.
+     */
+    fun rescan(phrase: String, stateDir: String, addresses: Int? = null): JSONObject =
+        call(
+            base(phrase, stateDir).apply { addresses?.let { put("addresses", it) } },
+            ::rescan0,
+        )
 
     /** 0: espera, 1: conexión, 2: prueba local, 3: envío a la red. Sin secretos. */
     fun sendPhase(): Int = sendPhase0()
@@ -202,4 +264,5 @@ object ZokaStark {
     @JvmStatic private external fun publish0(request: String): String
     @JvmStatic private external fun addresses0(request: String): String
     @JvmStatic private external fun addAddress0(request: String): String
+    @JvmStatic private external fun rescan0(request: String): String
 }

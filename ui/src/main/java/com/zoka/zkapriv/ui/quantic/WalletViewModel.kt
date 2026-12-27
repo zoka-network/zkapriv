@@ -69,24 +69,29 @@ class WalletViewModel @Inject constructor(
      */
     var draftPhrase: String? = null
         private set
+    var draftAddressesUsed: Int = 1
+        private set
 
     fun startNewWallet(): List<String> {
         val phrase = wallet.newPhrase()
         draftPhrase = phrase
+        draftAddressesUsed = 1
         return phrase.split(" ")
     }
 
     fun validPhrase(phrase: String): Boolean = wallet.validPhrase(normalize(phrase))
 
-    fun useRestoredPhrase(phrase: String) {
+    fun useRestoredPhrase(phrase: String, addressesUsed: Int = 1) {
         draftPhrase = normalize(phrase)
+        draftAddressesUsed = addressesUsed.coerceIn(1, QuanticVault.MAX_ADDRESSES)
     }
 
     /** Guarda la frase en el almacén: desde acá existe la billetera (falta el PIN). */
     fun commitPhrase() {
         val phrase = draftPhrase ?: return
-        wallet.store(phrase)
+        wallet.store(phrase, draftAddressesUsed)
         draftPhrase = null
+        draftAddressesUsed = 1
     }
 
     fun setPin(pin: String) = vault.setPin(pin)
@@ -100,7 +105,10 @@ class WalletViewModel @Inject constructor(
         phrase.trim().lowercase().split(Regex("\\s+")).joinToString(" ")
 
     /** Descarta una frase en curso (se salió del alta de una billetera más). */
-    fun clearDraft() { draftPhrase = null }
+    fun clearDraft() {
+        draftPhrase = null
+        draftAddressesUsed = 1
+    }
 
     // ── Billeteras ───────────────────────────────────────────────────────────
 
@@ -150,9 +158,10 @@ class WalletViewModel @Inject constructor(
         }
         viewModelScope.launch {
             stopSync()
-            val result = runCatching { wallet.addWallet(name, phrase) }
+            val result = runCatching { wallet.addWallet(name, phrase, draftAddressesUsed) }
             if (result.isSuccess) {
                 draftPhrase = null
+                draftAddressesUsed = 1
                 _sendState.value = SendState()
             }
             refreshWallets()
@@ -277,6 +286,23 @@ class WalletViewModel @Inject constructor(
         Result.success(added)
     } catch (cancelled: CancellationException) { throw cancelled
     } catch (e: Exception) { Result.failure(e) }
+
+    /**
+     * Re-read the chain from block 1 while keeping every address. Never runs
+     * while a payment is being built or awaiting confirmation.
+     */
+    fun rescan(onDone: (Result<Unit>) -> Unit) {
+        if (_sendState.value.running || state.value.pendingTxid != null) {
+            onDone(Result.failure(IllegalStateException("Wait until your pending payment settles before rescanning")))
+            return
+        }
+        viewModelScope.launch {
+            stopSync()
+            val result = runCatching { wallet.rescan() }
+            startSync()
+            onDone(result)
+        }
+    }
 
     private suspend fun publishExtra(index: Int): Result<Boolean> = try {
         Result.success(wallet.publishExtra(index))
