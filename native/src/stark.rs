@@ -18,7 +18,7 @@ use std::{
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicU8, Ordering}, Mutex, OnceLock},
+    sync::{atomic::{AtomicU32, AtomicU8, Ordering}, Mutex, OnceLock},
 };
 
 use bip39::{Language, Mnemonic};
@@ -63,11 +63,17 @@ const STATE_MAGIC: &[u8; 6] = b"ZKLW3\0";
 /// Pila del hilo que prueba: la de los hilos de Android no alcanza para todo.
 const PROVER_STACK: usize = 64 * 1024 * 1024;
 
-// Solo una fase pública; nunca datos de la prueba ni de la billetera.
+// Solo una fase y avance públicos; nunca datos de la prueba ni de la billetera.
 static SEND_PHASE: AtomicU8 = AtomicU8::new(0);
+static SEND_STEP: AtomicU32 = AtomicU32::new(0);
+static SEND_TOTAL: AtomicU32 = AtomicU32::new(0);
 struct Sending;
 impl Drop for Sending {
-    fn drop(&mut self) { SEND_PHASE.store(0, Ordering::Relaxed); }
+    fn drop(&mut self) {
+        SEND_PHASE.store(0, Ordering::Relaxed);
+        SEND_STEP.store(0, Ordering::Relaxed);
+        SEND_TOTAL.store(0, Ordering::Relaxed);
+    }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -404,6 +410,10 @@ fn status(wallet: &LightWallet) -> Value {
         "immature": zka(balance.immature_atoms),
         "reserved_atoms": balance.reserved_atoms,
         "max_sendable_atoms": balance.max_sendable_atoms,
+        "max_sendable_all_atoms": balance.max_sendable_all_atoms,
+        "max_sendable_all_txs": balance.max_sendable_all_txs,
+        "max_sendable_all_fee_atoms": balance.max_sendable_all_fee_atoms,
+        "spendable_notes": balance.spendable_notes,
         "notes": balance.notes,
         "addresses": wallet.addresses(),
         // Hasta acá lo leído coincide con un checkpoint firmado por el
@@ -735,20 +745,38 @@ fn quote(json: &str) -> Result<String, String> {
     let wallet = load_with(&request.state_path()?, &seed, request.profile()?, 1, requested)?;
     let amount = request.amount_atoms.ok_or("falta amount_atoms")?;
     let balance = wallet.balance();
-    Ok(match wallet.quote(amount) {
-        Ok((fee, inputs)) => json!({
-            "enough": true,
-            "fee_atoms": fee,
-            "fee": zka(fee),
-            "inputs": inputs,
-            "max_sendable_atoms": balance.max_sendable_atoms,
-        }),
+    Ok(match wallet.quote_multi(amount) {
+        Ok(q) => {
+            let mut reply = json!({
+                "enough": true,
+                "fee_atoms": q.fee_atoms,
+                "fee": zka(q.fee_atoms),
+                "inputs": q.inputs,
+                "transactions": q.transactions,
+                "tx_fees_atoms": q.tx_fees_atoms,
+                "max_sendable_atoms": balance.max_sendable_atoms,
+                "max_sendable_all_atoms": balance.max_sendable_all_atoms,
+                "max_sendable_all_txs": balance.max_sendable_all_txs,
+                "spendable_notes": balance.spendable_notes,
+            });
+            if q.transactions > 1 {
+                reply["note"] = format!(
+                    "splits automatically into {} transactions (up to 8 notes each)",
+                    q.transactions
+                )
+                .into();
+            }
+            reply
+        }
         Err(reason) => json!({
             "enough": false,
             "reason": reason.to_string(),
             // Lo que costaría con una sola entrada, para mostrar algo.
             "fee_atoms": conventional_fee(1, 2),
             "max_sendable_atoms": balance.max_sendable_atoms,
+            "max_sendable_all_atoms": balance.max_sendable_all_atoms,
+            "max_sendable_all_txs": balance.max_sendable_all_txs,
+            "spendable_notes": balance.spendable_notes,
         }),
     }
     .to_string())
@@ -821,57 +849,98 @@ fn send(json: &str) -> Result<String, String> {
     });
     save_peers(peers_path.as_deref(), &peers);
     let to = to?;
-    let accounts = accounts(&seed, profile, &wallet)?;
-    let plan = wallet.plan_for(&accounts, to, amount, memo.as_bytes()).map_err(err)?;
-    let fee = plan.fee;
-    let expiry = plan.expiry;
-    configure_mobile_prover_runtime();
-    SEND_PHASE.store(2, Ordering::Relaxed);
-    let started = std::time::Instant::now();
-    let tx = std::thread::Builder::new()
-        .name("zoka-stark-prover".into())
-        .stack_size(PROVER_STACK)
-        .spawn(move || plan.prove_for(&accounts))
-        .map_err(err)?
-        .join()
-        .map_err(|_| "la prueba entro en panico")?
+    let wallet_accounts = accounts(&seed, profile, &wallet)?;
+    let plans = wallet
+        .plan_multi_for(&wallet_accounts, to, amount, memo.as_bytes())
         .map_err(err)?;
-    let proving_ms = started.elapsed().as_millis() as u64;
-    wallet.reserve(&tx).map_err(err)?;
-    save(&path, &seed, &wallet)?;
-    SEND_PHASE.store(3, Ordering::Relaxed);
-    let sent = rt.block_on(async {
-        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
-        let sent = stark_mobile::submit(&mut client, &tx).await;
-        client.close().await;
-        match &sent {
-            Ok(_) => peers.mark_answered(peer_id),
-            Err(reason) if !reason.starts_with("STARK peer rejected") => peers.mark_failed(peer_id),
-            Err(_) => {}
-        }
-        // A peer's "rejected" answer proves nothing: an untrusted peer can
-        // forward the payment and still reject it, so freeing the notes here
-        // would let the user pay twice (bug bounty ZB-HXWB19, 26/12/2026).
-        sent
-    });
-    save_peers(peers_path.as_deref(), &peers);
-    match sent {
-        Ok(txid) => Ok(json!({
-            "txid": hex::encode(txid),
-            "amount_atoms": amount,
-            "fee_atoms": fee,
-            "expiry": expiry,
-            "proving_ms": proving_ms,
-            "tag": tag.map(|tag| tag.to_string()),
-        })
-        .to_string()),
-        Err(reason) => {
-            // Keep the reservation until the payment is mined or expires.
-            Err(format!(
-                "no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}"
-            ))
+    let total_txs = plans.len();
+    SEND_TOTAL.store(total_txs as u32, Ordering::Relaxed);
+    configure_mobile_prover_runtime();
+    let mut txids: Vec<String> = Vec::with_capacity(total_txs);
+    let mut total_fee: u64 = 0;
+    let mut total_ms: u64 = 0;
+    let mut last_expiry: u32 = 0;
+    for (index, plan) in plans.into_iter().enumerate() {
+        let step = (index + 1) as u32;
+        SEND_STEP.store(step, Ordering::Relaxed);
+        let fee = plan.fee;
+        let expiry = plan.expiry;
+        last_expiry = expiry;
+        SEND_PHASE.store(2, Ordering::Relaxed);
+        let started = std::time::Instant::now();
+        let step_accounts = accounts(&seed, profile, &wallet)?;
+        let tx = std::thread::Builder::new()
+            .name("zoka-stark-prover".into())
+            .stack_size(PROVER_STACK)
+            .spawn(move || plan.prove_for(&step_accounts))
+            .map_err(err)?
+            .join()
+            .map_err(|_| "la prueba entro en panico")?
+            .map_err(|reason| {
+                if txids.is_empty() {
+                    err(reason)
+                } else {
+                    format!(
+                        "enviadas {} de {total_txs} transacciones ({}) antes de fallar el paso {step}: {}",
+                        txids.len(),
+                        txids.join(", "),
+                        err(reason)
+                    )
+                }
+            })?;
+        total_ms = total_ms.saturating_add(started.elapsed().as_millis() as u64);
+        wallet.reserve(&tx).map_err(err)?;
+        save(&path, &seed, &wallet)?;
+        SEND_PHASE.store(3, Ordering::Relaxed);
+        let sent = rt.block_on(async {
+            let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
+            let sent = stark_mobile::submit(&mut client, &tx).await;
+            client.close().await;
+            match &sent {
+                Ok(_) => peers.mark_answered(peer_id),
+                Err(reason) if !reason.starts_with("STARK peer rejected") => peers.mark_failed(peer_id),
+                Err(_) => {}
+            }
+            // A peer's "rejected" answer proves nothing: an untrusted peer can
+            // forward the payment and still reject it, so freeing the notes here
+            // would let the user pay twice (bug bounty ZB-HXWB19, 26/12/2026).
+            sent
+        });
+        save_peers(peers_path.as_deref(), &peers);
+        match sent {
+            Ok(txid) => {
+                txids.push(hex::encode(txid));
+                total_fee = total_fee.saturating_add(fee);
+            }
+            Err(reason) => {
+                // Keep the reservation until the payment is mined or expires.
+                let prefix = if txids.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "enviadas {} de {total_txs} transacciones ({}); el paso {step} ",
+                        txids.len(),
+                        txids.join(", ")
+                    )
+                };
+                return Err(format!(
+                    "{prefix}no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}"
+                ));
+            }
         }
     }
+    let primary = txids.first().cloned().unwrap_or_default();
+    Ok(json!({
+        "txid": primary,
+        "txids": txids,
+        "transactions": txids.len(),
+        "amount_atoms": amount,
+        "fee_atoms": total_fee,
+        "expiry": last_expiry,
+        "proving_ms": total_ms,
+        "tag": tag.map(|tag| tag.to_string()),
+    })
+    .to_string())
 }
 
 fn resolve(json: &str) -> Result<String, String> {
@@ -939,6 +1008,22 @@ pub extern "system" fn Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_send
     _class: JClass,
 ) -> jni::sys::jint {
     SEND_PHASE.load(Ordering::Relaxed) as jni::sys::jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_sendStep0(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jni::sys::jint {
+    SEND_STEP.load(Ordering::Relaxed) as jni::sys::jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_zoka_zkapriv_network_nativebridge_ZokaStark_sendTotal0(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jni::sys::jint {
+    SEND_TOTAL.load(Ordering::Relaxed) as jni::sys::jint
 }
 
 macro_rules! jni_json {

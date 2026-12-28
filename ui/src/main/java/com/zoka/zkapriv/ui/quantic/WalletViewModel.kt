@@ -31,6 +31,8 @@ import javax.inject.Inject
 data class SendState(
     val running: Boolean = false,
     val phase: Int = 0,
+    val step: Int = 0,
+    val total: Int = 0,
     val startedAt: Long = 0,
     val amountAtoms: Long = 0,
     val result: JSONObject? = null,
@@ -328,7 +330,9 @@ class WalletViewModel @Inject constructor(
             val phaseJob = launch {
                 while (isActive) {
                     val phase = wallet.sendPhase()
-                    _sendState.value = _sendState.value.copy(phase = phase)
+                    val step = wallet.sendStep()
+                    val total = wallet.sendTotal()
+                    _sendState.value = _sendState.value.copy(phase = phase, step = step, total = total)
                     delay(250)
                 }
             }

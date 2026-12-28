@@ -64,6 +64,10 @@ data class QuanticState(
     val immatureAtoms: Long = 0,
     val reservedAtoms: Long = 0,
     val maxSendableAtoms: Long = 0,
+    val maxSendableAllAtoms: Long = 0,
+    val maxSendableAllTxs: Int = 0,
+    val maxSendableAllFeeAtoms: Long = 0,
+    val spendableNotes: Int = 0,
     val pendingTxid: String? = null,
     val history: List<QuanticMovement> = emptyList(),
     val syncing: Boolean = false,
@@ -439,6 +443,8 @@ class QuanticWallet @Inject constructor(
     }
 
     fun sendPhase(): Int = ZokaStark.sendPhase()
+    fun sendStep(): Int = ZokaStark.sendStep()
+    fun sendTotal(): Int = ZokaStark.sendTotal()
 
     suspend fun resolve(short: String): String? = withContext(Dispatchers.IO) {
         ZokaStark.resolve(short, route(), vault.stateDir)
@@ -577,6 +583,10 @@ class QuanticWallet @Inject constructor(
             immatureAtoms = reply.optLong("immature_atoms", immatureAtoms),
             reservedAtoms = reply.optLong("reserved_atoms", reservedAtoms),
             maxSendableAtoms = reply.optLong("max_sendable_atoms", maxSendableAtoms),
+            maxSendableAllAtoms = reply.optLong("max_sendable_all_atoms", maxSendableAllAtoms),
+            maxSendableAllTxs = reply.optInt("max_sendable_all_txs", maxSendableAllTxs),
+            maxSendableAllFeeAtoms = reply.optLong("max_sendable_all_fee_atoms", maxSendableAllFeeAtoms),
+            spendableNotes = reply.optInt("spendable_notes", spendableNotes),
             pendingTxid = reply.optJSONObject("pending")?.optString("txid"),
             history = history,
             verifiedHeight = reply.optInt("verified", verifiedHeight),

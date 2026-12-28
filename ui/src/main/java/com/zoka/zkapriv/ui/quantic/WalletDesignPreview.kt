@@ -147,7 +147,7 @@ fun WalletDesignPreview(dark: Boolean, scenario: String) {
                         )
                         "review", "review-exchange" -> SendReviewContent(form, tor, { selected = "send" }, { selected = "send-pin" })
                         "proof" -> SendWorkingContent(2, startedAt)
-                        "accepted" -> SendDoneContent(25_000_000, 200, 14_000, 0, "a1".repeat(32), back)
+                        "accepted" -> SendDoneContent(25_000_000, 200, 14_000, 0, "a1".repeat(32), onDone = back)
                         "failed" -> SendFailedContent("Could not connect. Check your connection and try again.", false, back)
                         "settings" -> SettingsContent(
                             theme, animations, biometric, "4.1.0", null, { selected = "reveal" },

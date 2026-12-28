@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -116,9 +117,13 @@ internal data class SendFormState(
     val quoted: Boolean = false,
     val enough: Boolean = false,
     val feeAtoms: Long = 0,
+    val transactions: Int = 1,
     val memo: String = "",
     val spendableAtoms: Long = 0,
     val maxSendableAtoms: Long = 0,
+    val maxSendableAllAtoms: Long = 0,
+    val maxSendableAllTxs: Int = 0,
+    val spendableNotes: Int = 0,
     /** Hay un pago anterior esperando bloque: no se manda otro. */
     val pending: Boolean = false,
 ) {
@@ -210,9 +215,13 @@ fun SendScreen(
         quoted = quote != null,
         enough = quote?.optBoolean("enough") == true,
         feeAtoms = quote?.optLong("fee_atoms") ?: 0L,
+        transactions = quote?.optInt("transactions", 1)?.coerceAtLeast(1) ?: 1,
         memo = memo,
         spendableAtoms = state.spendableAtoms,
         maxSendableAtoms = state.maxSendableAtoms,
+        maxSendableAllAtoms = state.maxSendableAllAtoms,
+        maxSendableAllTxs = state.maxSendableAllTxs,
+        spendableNotes = state.spendableNotes,
         pending = state.pendingTxid != null,
     )
 
@@ -230,18 +239,28 @@ fun SendScreen(
     val result = sending.result
     val failure = sending.error
     when {
-        sending.running -> SendWorkingContent(sending.phase, sending.startedAt)
-        result != null -> SendDoneContent(
-            amountAtoms = sending.amountAtoms,
-            feeAtoms = result.optLong("fee_atoms"),
-            provingMs = result.optLong("proving_ms"),
-            expiry = result.optInt("expiry"),
-            txid = result.optString("txid"),
-            onDone = {
-                vm.clearSendResult()
-                onDone()
-            },
-        )
+        sending.running -> SendWorkingContent(sending.phase, sending.startedAt, sending.step, sending.total)
+        result != null -> {
+            val txArray = result.optJSONArray("txids")
+            val txids = if (txArray != null && txArray.length() > 0) {
+                (0 until txArray.length()).map { txArray.getString(it) }
+            } else {
+                listOf(result.optString("txid")).filter { it.isNotBlank() }
+            }
+            SendDoneContent(
+                amountAtoms = sending.amountAtoms,
+                feeAtoms = result.optLong("fee_atoms"),
+                provingMs = result.optLong("proving_ms"),
+                expiry = result.optInt("expiry"),
+                txid = txids.firstOrNull() ?: result.optString("txid"),
+                transactions = result.optInt("transactions", txids.size).coerceAtLeast(1),
+                txids = txids,
+                onDone = {
+                    vm.clearSendResult()
+                    onDone()
+                },
+            )
+        }
         failure != null -> SendFailedContent(failure, pending = state.pendingTxid != null) {
             vm.clearSendResult()
             step = SendStep.Form
@@ -260,7 +279,10 @@ fun SendScreen(
             onMemo = { memo = it },
             onPaste = { clipboard.getText()?.text?.let { to = parsePaymentText(it).first } },
             onScan = onScan,
-            onMax = { amountText = QuanticWallet.atomsToInput(state.maxSendableAtoms) },
+            onMax = {
+                val maxAtoms = state.maxSendableAllAtoms.takeIf { it > 0 } ?: state.maxSendableAtoms
+                amountText = QuanticWallet.atomsToInput(maxAtoms)
+            },
             onReview = { step = SendStep.Review },
             onBack = onBack,
         )
@@ -380,7 +402,7 @@ internal fun SendFormContent(
         Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 ZLabel("Amount", Modifier.weight(1f))
-                ZChip("MAX", onMax, enabled = form.maxSendableAtoms > 0, role = Role.Button)
+                ZChip("MAX", onMax, enabled = form.maxSendableAllAtoms > 0 || form.maxSendableAtoms > 0, role = Role.Button)
             }
             ZInput(
                 value = form.amountText,
@@ -396,7 +418,14 @@ internal fun SendFormContent(
                 form.amountText.isNotBlank() && form.amountAtoms == null ->
                     ErrorText(form.amountError ?: "That is not an amount")
                 form.quoted && !form.enough -> ErrorText("That amount exceeds what you can send from your available balance.")
+                form.quoted && form.transactions > 1 -> HintText(
+                    "Splits automatically into ${form.transactions} transactions (up to 8 notes each) · Total fee ${formatZka(form.feeAtoms)} ${ZokaStark.TICKER}",
+                )
                 form.quoted -> HintText("Fee ${formatZka(form.feeAtoms)} ${ZokaStark.TICKER}")
+                form.maxSendableAllTxs > 1 && form.maxSendableAllAtoms > 0 -> HintText(
+                    "Full balance (${displayZka(form.maxSendableAllAtoms)} ${ZokaStark.TICKER}) splits automatically in ${form.maxSendableAllTxs} tx" +
+                        if (form.spendableNotes > 0) " · ${form.spendableNotes} notes" else "",
+                )
             }
         }
         Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -459,7 +488,10 @@ internal fun SendReviewContent(form: SendFormState, tor: Boolean, onBack: () -> 
             Column {
                 KeyValueRow("To", middleTruncated(form.to.trim(), 14, 10))
                 form.tag?.let { KeyValueRow("Customer code", it) }
-                KeyValueRow("Network fee", formatZka(form.feeAtoms) + " " + ZokaStark.TICKER)
+                if (form.transactions > 1) {
+                    KeyValueRow("Transactions", "${form.transactions} automatic (up to 8 notes each)")
+                }
+                KeyValueRow(if (form.transactions > 1) "Total fee" else "Network fee", formatZka(form.feeAtoms) + " " + ZokaStark.TICKER)
                 KeyValueRow("Total", formatZka(amount + form.feeAtoms) + " " + ZokaStark.TICKER)
                 if (form.memo.isNotBlank()) KeyValueRow("Memo", form.memo)
             }
@@ -471,8 +503,10 @@ internal fun SendReviewContent(form: SendFormState, tor: Boolean, onBack: () -> 
         }
         Notice(
             "This phone builds the zero-knowledge proof itself, and that takes a while. Keep ZKAPriv open " +
-                "until it is sent." + if (tor) " Tor mode is on: sending goes through Tor." else "",
-            title = "Proof on this phone",
+                "until it is sent." +
+                (if (form.transactions > 1) " Each accepted transaction (${form.transactions} total) is saved immediately." else "") +
+                (if (tor) " Tor mode is on: sending goes through Tor." else ""),
+            title = if (form.transactions > 1) "Multi-transaction proof" else "Proof on this phone",
             tone = ZkTone.Info,
         )
     }
@@ -480,7 +514,7 @@ internal fun SendReviewContent(form: SendFormState, tor: Boolean, onBack: () -> 
 
 /** Mientras el teléfono prueba y manda el pago: las fases reales del motor. */
 @Composable
-internal fun SendWorkingContent(phase: Int, startedAt: Long) {
+internal fun SendWorkingContent(phase: Int, startedAt: Long, step: Int = 0, total: Int = 0) {
     var elapsed by remember { mutableLongStateOf(0L) }
     LaunchedEffect(startedAt) {
         while (true) {
@@ -488,22 +522,53 @@ internal fun SendWorkingContent(phase: Int, startedAt: Long) {
             delay(1000)
         }
     }
+    val multi = total > 1
+    val rawProgress = if (multi && step > 0) {
+        val frac = when (phase) {
+            3 -> 0.85f
+            2 -> 0.4f
+            else -> 0.1f
+        }
+        ((step - 1 + frac) / total.toFloat()).coerceIn(0.03f, 1f)
+    } else 0f
+    val progress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = androidx.compose.animation.core.tween(350),
+        label = "zkaprivMultiSend",
+    )
     ZkScreen(title = "Private payment") {
         ProofMatrix(ProofResult.Working)
         SectionTitle(
-            "Zoka Quantic · STARK",
+            if (multi) "Zoka Quantic · Transaction ${step.coerceAtLeast(1)} of $total" else "Zoka Quantic · STARK",
             when (phase) {
                 1 -> "Connecting to the network…"
-                2 -> "Generating the proof…"
-                3 -> "Broadcasting payment…"
-                else -> "Preparing your payment…"
+                2 -> if (multi) "Generating proof ${step.coerceAtLeast(1)} of $total…" else "Generating the proof…"
+                3 -> if (multi) "Broadcasting ${step.coerceAtLeast(1)} of $total…" else "Broadcasting payment…"
+                else -> if (multi) "Preparing $total transactions…" else "Preparing your payment…"
             },
-            "The zero-knowledge proof is generated on your phone. Your payment uses Quantic’s hybrid post-quantum encryption.",
+            if (multi) {
+                "Each accepted transaction is saved immediately on this phone before starting the next."
+            } else {
+                "The zero-knowledge proof is generated on your phone. Your payment uses Quantic’s hybrid post-quantum encryption."
+            },
         )
-        // Cuatro fases que informa el motor; ningún porcentaje inventado.
+        if (multi) {
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = progress,
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp)),
+                color = Zk.colors.accent,
+                trackColor = Zk.colors.textMuted.copy(alpha = 0.22f),
+            )
+        }
+        // Cuatro fases que informa el motor; en multi-tx se muestra el paso real.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StepBars(phase.coerceIn(0, 3) + 1, 4)
-            Text("%d:%02d".format(elapsed / 60, elapsed % 60), style = Zk.text.mono, color = Zk.colors.textMuted)
+            Text(
+                if (multi) "${(progress * 100).toInt()}% · %d:%02d".format(elapsed / 60, elapsed % 60)
+                else "%d:%02d".format(elapsed / 60, elapsed % 60),
+                style = Zk.text.mono,
+                color = Zk.colors.textMuted,
+            )
         }
         HintText("Keep ZKAPriv open while your payment completes.")
     }
@@ -516,6 +581,8 @@ internal fun SendDoneContent(
     provingMs: Long,
     expiry: Int,
     txid: String,
+    transactions: Int = 1,
+    txids: List<String> = listOf(txid).filter { it.isNotBlank() },
     onDone: () -> Unit,
 ) {
     ZkScreen(
@@ -526,15 +593,29 @@ internal fun SendDoneContent(
     ) {
         ProofMatrix(ProofResult.Accepted)
         SectionTitle(
-            "Payment accepted",
+            if (transactions > 1) "$transactions transactions accepted" else "Payment accepted",
             "${displayZka(amountAtoms)} ${ZokaStark.TICKER} on its way",
-            "The network accepted your payment. It is waiting to be included in a block.",
+            if (transactions > 1) {
+                "Every step was accepted by the network and is waiting to be included in blocks."
+            } else {
+                "The network accepted your payment. It is waiting to be included in a block."
+            },
         )
         Panel(gap = 0.dp) {
-            KeyValueRow("Fee", formatZka(feeAtoms) + " " + ZokaStark.TICKER)
+            if (transactions > 1) KeyValueRow("Transactions", "$transactions")
+            KeyValueRow(if (transactions > 1) "Total fee" else "Fee", formatZka(feeAtoms) + " " + ZokaStark.TICKER)
             KeyValueRow("Proof took", "%.1f s".format(provingMs / 1000.0))
             KeyValueRow("Valid until block", "%,d".format(expiry))
-            CopyableKeyValueRow("Transaction id", txid)
+            if (txids.size > 1) {
+                txids.take(8).forEachIndexed { i, id ->
+                    CopyableKeyValueRow("Transaction ${i + 1}", id)
+                }
+                if (txids.size > 8) {
+                    HintText("…and ${txids.size - 8} more transactions in Activity.")
+                }
+            } else {
+                CopyableKeyValueRow("Transaction id", txid)
+            }
         }
     }
 }

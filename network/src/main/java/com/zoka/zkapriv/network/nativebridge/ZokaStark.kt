@@ -248,8 +248,12 @@ object ZokaStark {
 
     /** 0: espera, 1: conexión, 2: prueba local, 3: envío a la red. Sin secretos. */
     fun sendPhase(): Int = sendPhase0()
+    fun sendStep(): Int = sendStep0()
+    fun sendTotal(): Int = sendTotal0()
 
     @JvmStatic private external fun sendPhase0(): Int
+    @JvmStatic private external fun sendStep0(): Int
+    @JvmStatic private external fun sendTotal0(): Int
     @JvmStatic private external fun newPhrase0(): String
     @JvmStatic private external fun walletInfo0(request: String): String
     @JvmStatic private external fun viewKey0(request: String): String
