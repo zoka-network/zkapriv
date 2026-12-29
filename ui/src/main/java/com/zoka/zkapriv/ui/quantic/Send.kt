@@ -564,8 +564,7 @@ internal fun SendWorkingContent(phase: Int, startedAt: Long, step: Int = 0, tota
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StepBars(phase.coerceIn(0, 3) + 1, 4)
             Text(
-                if (multi) "${(progress * 100).toInt()}% · %d:%02d".format(elapsed / 60, elapsed % 60)
-                else "%d:%02d".format(elapsed / 60, elapsed % 60),
+                sendElapsedLabel(multi, progress, elapsed),
                 style = Zk.text.mono,
                 color = Zk.colors.textMuted,
             )
@@ -635,4 +634,18 @@ internal fun SendFailedContent(message: String, pending: Boolean, onBack: () -> 
             HintText("The payment may have reached the network. Funds stay reserved until confirmation or expiry. Do not repeat it yet.")
         }
     }
+}
+
+/**
+ * The time line under the send steps: «m:ss», and in a multi-transaction send
+ * «NN% · m:ss». The percent is put in by hand: inside a format string «45% ·»
+ * reads as a conversion and threw UnknownFormatConversionException, which
+ * closed the app at the first frame of every multi-transaction send (4.2.6).
+ */
+internal fun sendElapsedLabel(multi: Boolean, progress: Float, elapsedSeconds: Long): String {
+    val seconds = elapsedSeconds.coerceAtLeast(0)
+    val clock = "%d:%02d".format(seconds / 60, seconds % 60)
+    if (!multi) return clock
+    val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+    return "$percent% · $clock"
 }
