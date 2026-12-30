@@ -47,7 +47,7 @@ use zoka::quantic::{
         },
         Profile,
     },
-    stark_mobile::{self, PhonePeers, Route},
+    stark_mobile::{self, PhonePeers, Route, Undelivered},
     stark_net::Client,
 };
 
@@ -665,9 +665,16 @@ async fn latest_checkpoint(client: &mut Client, profile: Profile) -> Result<Opti
     }
 }
 
-/// Páginas pedidas por P2P (directo o por Tor) a un par aprendido o a una
-/// semilla, hasta [`PAGES_PER_CALL`]. De paso, el nodo comparte los pares
-/// que conoce. La respuesta suma `peers`: cuántos conoce la app.
+/// Páginas pedidas por P2P (directo o por Tor) a una semilla, hasta
+/// [`PAGES_PER_CALL`]. De paso, el nodo comparte los pares que conoce. La
+/// respuesta suma `peers`: cuántos conoce la app.
+///
+/// Bug bounty (ZB-KP32RG): el motor liviano le cree a quien le sirve las
+/// páginas y el checkpoint, y antes podía ser cualquier nodo aprendido, que
+/// así mostraba un cobro que no existe. La cadena se lee solo de las
+/// semillas, con su clave ML-DSA fija en la app. Los pares aprendidos siguen
+/// para lo que la billetera comprueba sola: mandar un pago y resolver una
+/// dirección corta.
 fn sync(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
@@ -682,7 +689,7 @@ fn sync(json: &str) -> Result<String, String> {
     let peers_path = peers_path(&request)?;
     let mut peers = load_peers(peers_path.as_deref(), profile);
     let outcome: Result<(), String> = runtime()?.block_on(async {
-        let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
+        let mut client = stark_mobile::connect(&seeds, route).await?;
         stark_mobile::learn_from(&mut client, &mut peers, &seeds).await;
         let step: Result<(), String> = async {
             for _ in 0..PAGES_PER_CALL {
@@ -702,10 +709,6 @@ fn sync(json: &str) -> Result<String, String> {
         }
         .await;
         client.close().await;
-        match &step {
-            Ok(()) => peers.mark_answered(peer_id),
-            Err(_) => peers.mark_failed(peer_id),
-        }
         step
     });
     save_peers(peers_path.as_deref(), &peers);
@@ -807,8 +810,10 @@ async fn recipient(
 }
 
 /// Armar, probar (minutos en un teléfono lento: llamarla en segundo plano) y
-/// mandar un pago. Sus notas quedan reservadas hasta que se mine o venza; si
-/// la red lo rechaza, se liberan.
+/// mandar un pago. Si la conexión se corta en el camino, la misma transacción
+/// sale otra vez por otro nodo (`stark_mobile::deliver`). Sus notas quedan
+/// reservadas hasta que se mine o venza, salvo que ningún nodo haya
+/// contestado: en ese caso no salió del teléfono y se liberan.
 fn send(json: &str) -> Result<String, String> {
     let request = Request::parse(json)?;
     let profile = request.profile()?;
@@ -892,28 +897,14 @@ fn send(json: &str) -> Result<String, String> {
         wallet.reserve(&tx).map_err(err)?;
         save(&path, &seed, &wallet)?;
         SEND_PHASE.store(3, Ordering::Relaxed);
-        let sent = rt.block_on(async {
-            let (mut client, peer_id) = stark_mobile::connect_peer(&mut peers, &seeds, route).await?;
-            let sent = stark_mobile::submit(&mut client, &tx).await;
-            client.close().await;
-            match &sent {
-                Ok(_) => peers.mark_answered(peer_id),
-                Err(reason) if !reason.starts_with("STARK peer rejected") => peers.mark_failed(peer_id),
-                Err(_) => {}
-            }
-            // A peer's "rejected" answer proves nothing: an untrusted peer can
-            // forward the payment and still reject it, so freeing the notes here
-            // would let the user pay twice (bug bounty ZB-HXWB19, 26/12/2026).
-            sent
-        });
+        let sent = rt.block_on(stark_mobile::deliver(&mut peers, &seeds, route, &tx));
         save_peers(peers_path.as_deref(), &peers);
         match sent {
             Ok(txid) => {
                 txids.push(hex::encode(txid));
                 total_fee = total_fee.saturating_add(fee);
             }
-            Err(reason) => {
-                // Keep the reservation until the payment is mined or expires.
+            Err(undelivered) => {
                 let prefix = if txids.is_empty() {
                     String::new()
                 } else {
@@ -923,9 +914,20 @@ fn send(json: &str) -> Result<String, String> {
                         txids.join(", ")
                     )
                 };
-                return Err(format!(
-                    "{prefix}no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}"
-                ));
+                return Err(match undelivered {
+                    // Ningún nodo contestó: nada salió del teléfono.
+                    Undelivered::NotSent(reason) => {
+                        wallet.release_txid(&tx.txid());
+                        save(&path, &seed, &wallet)?;
+                        format!("{prefix}no se pudo conectar con la red ({reason}); el pago no salio y su saldo sigue disponible")
+                    }
+                    // Pudo haber llegado, aunque un nodo diga que no: liberar
+                    // las notas dejaría pagar dos veces (bug bounty ZB-HXWB19,
+                    // 26/12/2026).
+                    Undelivered::Unconfirmed(reason) => {
+                        format!("{prefix}no se pudo confirmar el envio ({reason}); el pago queda reservado hasta la altura {expiry}")
+                    }
+                });
             }
         }
     }
@@ -1161,6 +1163,26 @@ mod tests {
         .unwrap();
         assert_eq!(other["valid"], false);
         assert_eq!(tag_memo(42, "hola").unwrap(), "zoka-tag:42\nhola");
+    }
+
+    /// Un par aprendido que contestó hace poco no sirve la cadena: sin
+    /// semillas (regtest no trae ninguna), leer falla antes de marcarle.
+    #[test]
+    fn the_chain_is_never_read_from_a_learned_peer() {
+        let dir = temp_dir("stark-solo-semillas");
+        let mut peer = stark_mobile::builtin_seeds(Profile::TESTNET).unwrap().remove(0);
+        peer.chain_id = Profile::REGTEST.chain_id.into();
+        let id = peer.endpoint_addr.id;
+        let mut peers = PhonePeers::new(Profile::REGTEST);
+        peers.learn(vec![peer], &[]);
+        peers.mark_answered(id);
+        assert_eq!(peers.len(), 1);
+        let path = dir.join(format!("peers-{}.json", Profile::REGTEST.chain_id));
+        save_peers(Some(&path), &peers);
+        let request = json!({"phrase": PHRASE, "network": "regtest", "state_dir": dir.to_str().unwrap()});
+        assert_eq!(sync(&request.to_string()).unwrap_err(), "no seed to dial");
+        assert_eq!(load_peers(Some(&path), Profile::REGTEST).len(), 1);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

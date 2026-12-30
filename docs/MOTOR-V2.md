@@ -39,8 +39,14 @@ Las ramas: `main` en el repo del nodo (motor integrado en 4.0.4) y
   si fallan ambas fuentes, se usa P2P con `sync`. Las páginas vacías también
   se procesan: actualizan la punta. Las consultas evitan respuestas cacheadas.
 - **Pago pendiente:** sus notas quedan reservadas hasta que se mina o vence
-  (altura + 20). Si la semilla lo rechaza, se liberan. Si no se sabe si
-  llegó, quedan reservadas hasta el vencimiento. Un pago a la vez.
+  (altura + 30), también si un nodo lo rechaza: pudo haberlo reenviado igual,
+  y liberarlas dejaría pagar dos veces (bug bounty ZB-HXWB19). Solo se
+  liberan si ningún nodo contestó, porque entonces nada salió del teléfono.
+- **Si la conexión se corta en el camino (4.2.8, 29/12):** la misma
+  transacción sale hasta tres veces, cada una por otro nodo y con las semillas
+  primero (`stark_mobile::deliver`). Repetirla no hace daño: tiene un solo id y
+  sus notas se gastan una vez. Si un intento anterior había llegado, el nodo
+  contesta que ya la tiene y cuenta como enviada.
 - **Cambio de rama:** la billetera vuelve a una copia asentada (100 a 200
   bloques bajo la punta) y relee desde `next`.
 - **Lo leído se verifica (3/11):** cada página trae la cabecera de su bloque
@@ -59,13 +65,19 @@ Las ramas: `main` en el repo del nodo (motor integrado en 4.0.4) y
 - **Las semillas son solo la primera puerta (3/11):** en cada `sync` el nodo
   comparte los pares que conoce (`PEERS`) y la app los guarda en
   `state_dir/peers-<chain_id>.json` (sin cifrar: son datos públicos), hasta
-  64. Cada conexión prueba hasta 2 pares que respondieron en la última
-  semana, después las semillas (en orden al azar) y al final hasta 4 de los
-  otros. Se guardan solo el id y las .onion, nunca IPs ni hosts de afuera: un
+  64. Se guardan solo el id y las .onion, nunca IPs ni hosts de afuera: un
   nodo malicioso no puede hacer que los teléfonos marquen la IP de un
   tercero. Una lista llena de pares inventados no desplaza a los que
-  respondieron. Lo que sirve un par aprendido se verifica igual que lo de una
-  semilla (cabeceras y checkpoint).
+  respondieron.
+- **La cadena se lee solo de las semillas (4.2.8, 29/12):** páginas y
+  checkpoint. El motor liviano le cree a quien se los sirve en más cosas de
+  las que puede comprobar (la punta, lo que todavía no tiene checkpoint, el
+  modo apurado), y un nodo cualquiera podía mostrar un cobro que no existe
+  (bug bounty ZB-KP32RG). Los pares aprendidos sirven para lo que la
+  billetera comprueba sola: mandar un pago, resolver una dirección corta y
+  publicar la propia. Esas conexiones prueban hasta 2 pares que respondieron
+  en la última semana, después las semillas (en orden al azar) y al final
+  hasta 4 de los otros.
 
 ## Funciones (`ZokaStark`)
 
@@ -77,7 +89,7 @@ Las ramas: `main` en el repo del nodo (motor integrado en 4.0.4) y
 | `checkAddress(text)` | `valid`, `kind` (`full` / `short`) |
 | `status(phrase, stateDir)` | saldo, historial, `next`, `in_sync`, `pending` (sin red) |
 | `addPages(phrase, stateDir, pages)` | lo mismo, después de sumar páginas HTTPS |
-| `sync(phrase, stateDir, torProxy)` | lo mismo, tras hasta 20 páginas por P2P y el checkpoint del nodo, y `peers` (cuántos pares conoce la app) |
+| `sync(phrase, stateDir, torProxy)` | lo mismo, tras hasta 20 páginas por P2P y el checkpoint, los dos de una semilla, y `peers` (cuántos pares conoce la app) |
 | `confirmCheckpoint(phrase, stateDir, json)` | lo mismo, tras confirmar un checkpoint traído por HTTPS |
 | `quote(phrase, stateDir, amount)` | `enough`, `fee_atoms`, `inputs`, `max_sendable_atoms` |
 | `send(phrase, stateDir, to, amount, memo, torProxy)` | `txid`, `fee_atoms`, `expiry`, `proving_ms` |

@@ -5,7 +5,7 @@ testnet of a blockchain with private payments by default and a post-quantum
 private pool. Your phone builds the STARK proof of every payment; your 24
 recovery words and keys never leave it. Testnet coins have no value.
 
-Current version: **4.2.7**, whose wallet engine follows Zoka node 5.6.1 (including automatic multi-transaction sends) and checks each signed checkpoint in one place, for
+Current version: **4.2.8**, whose wallet engine follows Zoka node 5.6.4 (including automatic multi-transaction sends) and checks each signed checkpoint in one place, for
 Android 8 or later on `arm64-v8a` and `armeabi-v7a`. Download the APK and its `SHA256SUMS.txt` from
 [Releases](https://github.com/zoka-network/zkapriv/releases/latest); from 4.0.1
 on, `SHA256SUMS.txt.sig` signs the checksum list with Zoka's release key
@@ -29,10 +29,11 @@ on, `SHA256SUMS.txt.sig` signs the checksum list with Zoka's release key
 - **Several wallets, one PIN.** Each wallet has its own 24 words; a 6-digit PIN
   and optional biometrics open them. Screenshots of the wallet are blocked.
 - **Verified reads.** The wallet reads public block pages from
-  `api.zokascan.cc`, or peer to peer, and checks them against the block
-  headers and the network's signed checkpoint. The last 230 blocks are checked
-  one by one; older ones in batches, each against its last block's header. A
-  server cannot invent a balance.
+  `api.zokascan.cc`, or peer to peer from the network's seeds, whose ML-DSA
+  keys are fixed in the app, and never from any other node. It checks them
+  against the block headers and the network's signed checkpoint: the last 230
+  blocks one by one, older ones in batches, each against its last block's
+  header.
 - **Optional Tor.** Tor mode runs Arti inside the app and never falls back to a
   direct connection.
 - **View keys.** Export a full or incoming-only view key to show your history,

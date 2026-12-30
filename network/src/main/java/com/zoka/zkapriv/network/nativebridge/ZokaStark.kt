@@ -133,10 +133,11 @@ object ZokaStark {
     }
 
     /**
-     * Hasta 20 páginas pedidas por P2P a un par aprendido o a una semilla;
-     * repetir mientras `in_sync` sea falso. El nodo comparte de paso los
-     * pares que conoce (se guardan en `stateDir`) y `peers` dice cuántos
-     * conoce la app: las semillas dejan de ser la única puerta.
+     * Hasta 20 páginas pedidas por P2P a una semilla; repetir mientras
+     * `in_sync` sea falso. Nunca a un par aprendido: el motor le cree a quien
+     * le sirve la cadena. El nodo comparte de paso los pares que conoce (se
+     * guardan en `stateDir`), que sirven para mandar pagos y resolver
+     * direcciones, y `peers` dice cuántos conoce la app.
      */
     fun sync(
         phrase: String,
