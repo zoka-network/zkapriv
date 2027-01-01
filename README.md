@@ -109,4 +109,4 @@ secrets.
 
 ## License
 
-Distributed under the MIT license. Copyright (c) 2025 Zoka Network.
+[MIT](LICENSE). The bundled fonts keep their own licenses.
