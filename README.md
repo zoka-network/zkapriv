@@ -113,4 +113,6 @@ secrets.
 
 ## License
 
+Created and maintained by **Natosh Zoka**.
+
 [MIT](LICENSE). The bundled fonts keep their own licenses.
