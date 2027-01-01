@@ -11,6 +11,10 @@ Android 8 or later on `arm64-v8a` and `armeabi-v7a`. Download the APK and its `S
 on, `SHA256SUMS.txt.sig` signs the checksum list with Zoka's release key
 ([how to verify](https://github.com/zoka-network/zokanetwork/blob/main/docs/release-verification.md)).
 
+![ZKAPriv: balance, receive, review of a payment and its proof](docs/images/zkapriv.png)
+
+*The mainnet version of ZKAPriv, with sample data.*
+
 ## What it does
 
 - **Private payments, proved on the phone.** A payment's STARK proof (proof v4,
