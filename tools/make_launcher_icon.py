@@ -8,8 +8,10 @@ black, and its color is un-premultiplied from it.
 import os, sys
 from PIL import Image, ImageDraw
 
-SRC = r"C:\ZOKA\zsilent-core\src\main\resources\zsilent-icon.png"
-RES = r"C:\ZOKA\zkapriv\app\src\main\res"
+# zsilent-core is expected next to the folder of this repository.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(os.path.dirname(ROOT), "zsilent-core", "src", "main", "resources", "zsilent-icon.png")
+RES = os.path.join(ROOT, "app", "src", "main", "res")
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 MARK_HEIGHT_DP = 54  # inside the 66 dp safe circle of the 108 dp canvas
 

@@ -155,5 +155,4 @@ Resultados y capturas finales: pendientes de completar al terminar la validació
 | `app/src/androidTest/java/com/zoka/zkapriv/WalletRedesignInstrumentedTest.kt` | Reconoce el nuevo saldo al volver del diálogo |
 | `docs/AVATARES-V1.md`, `HOJA_RUTA_TECNICA.md` | Especificación y registro |
 
-También se actualizan `docs/TRASPASO.md` y `HOJA-DE-RUTA-CLAUDE.md` del
-repositorio padre. No se cambian el código nativo ni sus bibliotecas `.so`.
+También se actualizan el traspaso y la hoja de ruta del nodo. No se cambian el código nativo ni sus bibliotecas `.so`.
