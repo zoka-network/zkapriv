@@ -41,6 +41,12 @@ $env:CLANG_PATH = Join-Path $llvmRoot "bin\clang.exe"
 $env:BINDGEN_EXTRA_CLANG_ARGS = "-I$($clangResourceInclude.Replace('\', '/'))"
 $env:CPATH = $clangResourceInclude
 
+# El motor se compila con el nodo, que esta dos carpetas mas arriba. Sus guiones
+# sacan de los .so las carpetas de esta PC y comprueban que no quede ninguna.
+$nodeScripts = Join-Path (Split-Path -Parent (Split-Path -Parent $nativeRoot)) "scripts"
+$arm64 = & (Join-Path $nodeScripts "path-flags.ps1") -Target aarch64-linux-android -Source $nativeRoot
+$armv7 = & (Join-Path $nodeScripts "path-flags.ps1") -Target armv7-linux-androideabi -Source $nativeRoot
+
 Push-Location $nativeRoot
 try {
     # Un fallo de cargo tiene que detener el script.
@@ -50,9 +56,9 @@ try {
     # instalara un APK con la aplicacion nueva sobre el motor de red viejo, y
     # los tiempos se interpretaran como si el cambio estuviera adentro. Un
     # script de compilacion que miente es peor que uno que no existe.
-    cargo ndk -t arm64-v8a -P 26 -o jniLibs build --release --features $Features
+    cargo ndk -t arm64-v8a -P 26 -o jniLibs build --release --features $Features @arm64
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk fallo para arm64-v8a (codigo $LASTEXITCODE)" }
-    cargo ndk -t armeabi-v7a -P 26 -o jniLibs build --release -j 1 --features $Features
+    cargo ndk -t armeabi-v7a -P 26 -o jniLibs build --release -j 1 --features $Features @armv7
     if ($LASTEXITCODE -ne 0) { throw "cargo ndk fallo para armeabi-v7a (codigo $LASTEXITCODE)" }
 
     # libzoka_mobile.so links the shared C++ runtime (libc++_shared.so), so it
@@ -88,6 +94,8 @@ try {
                 Write-Host "Descartado artefacto intermedio $($_.Name) de $abi"
             }
     }
+
+    & (Join-Path $nodeScripts "check-local-paths.ps1") -Path ($stlByAbi.Keys | ForEach-Object { Join-Path $nativeRoot "jniLibs\$_\libzoka_mobile.so" })
 } finally {
     Pop-Location
 }
