@@ -1,7 +1,6 @@
 # Motor v2 de ZKAPriv 3 (E2)
 
-Cómo habla ZKAPriv 3 con Zoka Quantic Testnet v2. El plan general está en
-[PLAN-ZKAPRIV-3.md](PLAN-ZKAPRIV-3.md).
+Cómo habla ZKAPriv 3 con Zoka Quantic Testnet v2.
 
 ## Las piezas
 
@@ -134,9 +133,5 @@ a intentar. Volver a la app o terminar un envío pide una lectura inmediata.
 Los pedidos manuales se agrupan y no se superponen con el envío. Su resultado
 y las reservas se conservan aunque se cambie de pestaña o se bloquee la app.
 
-Las semillas permanentes seed2/seed3 ya corren 4.0.4. La validación del APK
-nuevo está en curso: pruebas JVM aprobadas y diseño comprobado en el Samsung
-SM-A135M; faltan terminar ambos motores y ejecutar la prueba instrumentada
-de HTTPS, P2P y Tor. Usa una billetera efímera aislada, sin leer el almacén
-del usuario ni enviar pagos. Los envíos y recepción reales los prueba el
-usuario antes de publicar.
+La prueba instrumentada de HTTPS, P2P y Tor usa una billetera efímera aislada:
+no lee el almacén de la app ni envía pagos.

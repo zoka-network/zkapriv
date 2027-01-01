@@ -1,9 +1,8 @@
 # Avatares y panel de ZKAPriv
 
-Pedido del 14/11/2026. Rama `rediseno-vidrio`. El usuario reemplaza la
-propuesta anterior de Home por su imagen «Panel de billetera cripto ZKA»:
-cuenta arriba, saldo grande, curva blanca, anillo de red y cuatro accesos.
-La imagen dentro del anillo se reemplaza por un mosaico plano de la cuenta.
+Diseño del 14/11/2026. Home es un panel: cuenta arriba, saldo grande, curva
+blanca, anillo de red y cuatro accesos. Dentro del anillo va un mosaico plano
+de la cuenta.
 
 ## Identidad y límites
 
@@ -153,6 +152,6 @@ Resultados y capturas finales: pendientes de completar al terminar la validació
 | `security/src/test/java/com/zoka/zkapriv/security/vault/PublicAccountMetadataTest.kt` | Persistencia simulada y rechazo de lectura de secretos |
 | `app/src/androidTest/java/com/zoka/zkapriv/AvatarInstrumentedTest.kt` | Píxeles, recreación y selector |
 | `app/src/androidTest/java/com/zoka/zkapriv/WalletRedesignInstrumentedTest.kt` | Reconoce el nuevo saldo al volver del diálogo |
-| `docs/AVATARES-V1.md`, `HOJA_RUTA_TECNICA.md` | Especificación y registro |
+| `docs/AVATARES-V1.md` | Especificación |
 
-También se actualizan el traspaso y la hoja de ruta del nodo. No se cambian el código nativo ni sus bibliotecas `.so`.
+No se cambian el código nativo ni sus bibliotecas `.so`.
